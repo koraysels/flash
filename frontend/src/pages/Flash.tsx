@@ -15,10 +15,6 @@ const FIELDS: Array<{ key: NumberKey; label: string; unit: string }> = [
   { key: 'hlsLatency', label: 'Beeldvertraging', unit: 's' },
 ]
 
-const TICKET_FIELDS: Array<{ key: NumberKey; label: string; unit: string }> = [
-  { key: 'ticketMinOver', label: 'Pas printen vanaf', unit: 'km/u te snel' },
-]
-
 function AckStatus({ ack }: { ack: FlashSettingsState['ack'] }) {
   if (!ack) return <span className="text-stone-500">Wacht op bevestiging van Pi 2…</span>
   if (!ack.ok) return <span className="text-danger">✗ Geweigerd door Pi 2</span>
@@ -49,7 +45,7 @@ export default function Flash() {
 
   function fields(): FlashSettings {
     const next = { ...settings }
-    for (const { key } of [...FIELDS, ...TICKET_FIELDS]) next[key] = Number(value(key))
+    for (const { key } of FIELDS) next[key] = Number(value(key))
     return next
   }
 
@@ -104,25 +100,8 @@ export default function Flash() {
               {settings.ticketsEnabled ? 'Aan' : 'Uit'}
             </button>
           </label>
-          {TICKET_FIELDS.map(({ key, label, unit }) => (
-            <label key={key} className="flex items-center gap-3 text-xs">
-              <span className="flex-1 uppercase tracking-widest">{label}</span>
-              <input
-                type="number"
-                required
-                min={limits[key].min}
-                max={limits[key].max}
-                step={limits[key].integer ? 1 : 'any'}
-                value={value(key)}
-                onChange={(e) => setEdits({ ...edits, [key]: e.target.value })}
-                className="w-24 border-2 border-black px-2 py-1 text-sm tabular-nums"
-              />
-              <span className="w-28 text-stone-400 tabular-nums">{unit}</span>
-            </label>
-          ))}
           <p className="text-xs text-stone-500">
-            Printer hangt aan Pi 2. Staat dit aan, dan gaat er een foto mee met elke
-            overtreding — zonder foto print de bon niet.
+            Printer hangt aan Pi 2. Staat dit aan, dan print elke flits een bon.
           </p>
         </div>
       </Panel>

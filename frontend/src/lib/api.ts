@@ -275,7 +275,6 @@ export type FlashSettings = {
   dedupWindow: number
   hlsLatency: number
   ticketsEnabled: boolean
-  ticketMinOver: number
 }
 
 export type FlashSettingsState = {

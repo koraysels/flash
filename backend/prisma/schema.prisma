@@ -76,8 +76,8 @@ model FlashSettings {
   cooldown      Float
   dedupWindow   Float
   hlsLatency    Float
-  // Paper tickets: printing is on only while ticketsEnabled, and a crop rides
-  // along on a speed event only from ticketMinOver km/h over the limit.
+  // Paper tickets: while ticketsEnabled, every event over the limit carries a crop.
+  // ticketMinOver is unused (every flash prints); the column stays to avoid a migration.
   ticketsEnabled Boolean @default(false)
   ticketMinOver  Int     @default(0)
   updatedAt     DateTime @updatedAt

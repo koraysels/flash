@@ -6,7 +6,6 @@ export type FlashSettings = {
   dedupWindow: number
   hlsLatency: number
   ticketsEnabled: boolean
-  ticketMinOver: number
 }
 
 export type Limit = { min: number; max: number; integer?: boolean }
@@ -23,12 +22,16 @@ export const LIMITS: Record<NumericKey, Limit> = {
   cooldown: { min: 1, max: 60 },
   dedupWindow: { min: 1, max: 60 },
   hlsLatency: { min: 0, max: 60 },
-  ticketMinOver: { min: 0, max: 100, integer: true },
 }
 
 export const NUMERIC_KEYS = Object.keys(LIMITS) as NumericKey[]
 export const TOGGLE_KEYS = ['ticketsEnabled'] as const
 export const KEYS = [...NUMERIC_KEYS, ...TOGGLE_KEYS] as Array<keyof FlashSettings>
+
+/** Same rule as the strobe (speed > limit), so every flash gets its ticket. */
+export function ticketWanted(enabled: boolean, speedKmh: number, maxSpeedKmh: number | null): boolean {
+  return enabled && maxSpeedKmh !== null && speedKmh > maxSpeedKmh
+}
 
 /** Returns the validated settings, or the name of the first invalid field. */
 export function parseSettings(body: unknown): { settings: FlashSettings } | { invalid: string } {

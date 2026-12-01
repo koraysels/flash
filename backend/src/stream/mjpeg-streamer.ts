@@ -13,7 +13,8 @@ import { DEFAULT_TRACKER_CONFIG } from '../ai/tracker'
 import { resolveFfmpegPath } from './ffmpeg-path'
 import { AnnotatedEncoder } from './annotated-encoder'
 import { publishSpeed, HLS_LATENCY_S } from '../mqtt/publisher'
-import { ticketConfig } from '../flash/service'
+import { ticketsEnabled } from '../flash/service'
+import { ticketWanted } from '../flash/settings'
 
 
 // With -re, frames arrive at ~source fps (~25) and drain at OUTPUT_FPS (17).
@@ -181,9 +182,7 @@ export class MJPEGStreamer extends EventEmitter {
               // events that will actually be printed. Cropping is async, so
               // publish happens on the next tick — consumers schedule off `ts`,
               // not off arrival time, so the extra few ms are harmless.
-              const { enabled, minOver } = ticketConfig()
-              const overBy = this.maxSpeedKmh !== null ? e.speedKmh - this.maxSpeedKmh : -1
-              const wanted = enabled && overBy >= minOver && overBy > 0
+              const wanted = ticketWanted(ticketsEnabled(), e.speedKmh, this.maxSpeedKmh)
               const box = msg.boxes.find((b) => b.id === e.trackId)
               if (wanted && msg.annotatedJpeg && box) {
                 const jpeg = msg.annotatedJpeg
