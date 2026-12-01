@@ -57,6 +57,8 @@ export type WorkerResultMsg = {
   timing: { decodeMs: number; canvasMs: number; inferenceMs: number; trackMs: number; totalMs: number }
   recentTrapMeasurements: TrapMeasurement[]
   annotatedJpeg?: Buffer
+  // The unannotated frame the boxes belong to; only sent along with speed events.
+  rawJpeg?: Buffer
   // One entry per track the first time its speed is confident — for MQTT publish.
   speedEvents?: Array<{ trackId: number; speedKmh: number; ts: number; direction: 'AB' | 'BA' | null; vehicleClass: string }>
 }
@@ -386,6 +388,7 @@ parentPort!.on('message', async (msg: WorkerAnalyseMsg | WorkerResetMsg | Worker
       timing,
       recentTrapMeasurements: trapCalc?.getRecentMeasurements() ?? [],
       annotatedJpeg,
+      rawJpeg: speedEvents.length ? msg.jpeg : undefined,
       speedEvents,
     } satisfies WorkerResultMsg)
   } catch (err) {

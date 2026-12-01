@@ -16,7 +16,7 @@ const OUT_WIDTH = 480
 const JPEG_QUALITY = 72
 
 /**
- * Crop `box` (frame pixels) out of an annotated JPEG frame, with padding, and
+ * Crop `box` (frame pixels) out of a raw JPEG frame, with padding, and
  * return a small JPEG. Widens a tall crop towards 4:3 so the ticket's photo
  * column is not a narrow strip.
  */

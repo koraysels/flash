@@ -50,7 +50,7 @@ Keys are **camelCase** (`trackId`/`speedKmh`/`maxSpeedKmh`); only `hls_latency_s
 | `vehicleClass` | string | Detected class: `car`, `truck`, `bus`, `motorcycle`. |
 | `frameWidth` / `frameHeight` | int | Source frame size the box was measured in. |
 | `dailySpeeders` | int | Speeders on this camera today, this one included. Same number as the History page: the stored day total plus what is not flushed yet. Survives worker and backend restarts. |
-| `snapshot` | string \| absent | Base64 JPEG crop of the vehicle (padding included, max 480px wide), taken from the annotated frame. Only present when the backend runs with `FLASH_SNAPSHOT=1`; it adds ~20-40 kB per message, so it is off unless a consumer needs it. Consumed by `flash-ticket-printer`. |
+| `snapshot` | string \| absent | Base64 JPEG crop of the vehicle (padding included, max 480px wide), taken from the raw frame, so without boxes or the flash effect. Only present while tickets are switched on and the vehicle is over the limit; it adds ~20-40 kB per message, so it is off unless a consumer needs it. Consumed by `flash-ticket-printer`. |
 
 ## How the strobe should use it
 

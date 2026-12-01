@@ -190,8 +190,8 @@ export class MJPEGStreamer extends EventEmitter {
               // not off arrival time, so the extra few ms are harmless.
               const wanted = ticketWanted(ticketsEnabled(), e.speedKmh, this.maxSpeedKmh)
               const box = msg.boxes.find((b) => b.id === e.trackId)
-              if (wanted && msg.annotatedJpeg && box) {
-                const jpeg = msg.annotatedJpeg
+              if (wanted && msg.rawJpeg && box) {
+                const jpeg = msg.rawJpeg
                 void cropVehicle(jpeg, box)
                   .then((crop) => publishSpeed({ ...base, snapshot: crop.toString('base64') }))
                   .catch((err) => {
