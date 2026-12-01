@@ -1,10 +1,12 @@
 import Fastify, { FastifyServerOptions } from 'fastify'
 import cors from '@fastify/cors'
 import { cameraRoutes } from './routes/cameras'
+import { flashRoutes } from './routes/flash'
 import { authRoutes } from './auth'
 import { initSocketServer } from './socket/server'
 import { CameraWorkerManager, setManager } from './camera-worker'
 import { connectMqtt } from './mqtt/publisher'
+import { startFlashSettings } from './flash/service'
 import { startDailyCountPersistence } from './daily-counts'
 import { config } from './config'
 
@@ -15,12 +17,14 @@ export async function buildApp(opts: FastifyServerOptions = {}) {
   await app.register(cors, { origin: true })
   await app.register(authRoutes)
   await app.register(cameraRoutes)
+  await app.register(flashRoutes)
   return app
 }
 
 if (require.main === module) {
   buildApp().then(async (app) => {
     initSocketServer(app.server)
+    startFlashSettings()
     connectMqtt()
     const workerManager = new CameraWorkerManager()
     setManager(workerManager)

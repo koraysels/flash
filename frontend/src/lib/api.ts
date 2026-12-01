@@ -266,3 +266,36 @@ export async function getCameraSnapshot(id: string): Promise<string> {
   const data = await res.json()
   return data.frame as string
 }
+
+export type FlashSettings = {
+  flashSpeed: number
+  flashLevel: number
+  flashDuration: number
+  cooldown: number
+  dedupWindow: number
+  hlsLatency: number
+}
+
+export type FlashSettingsState = {
+  settings: FlashSettings
+  limits: Record<keyof FlashSettings, { min: number; max: number; integer?: boolean }>
+  ack: { ok: boolean; appliedAt: number } | null
+}
+
+export async function getFlashSettings(): Promise<FlashSettingsState> {
+  const res = await fetch(`${BASE}/flash/settings`, { headers: authHeaders() })
+  if (res.status === 401) clearAuthAndReload()
+  if (!res.ok) throw new Error('Failed to load flash settings')
+  return res.json()
+}
+
+export async function saveFlashSettings(settings: FlashSettings): Promise<FlashSettingsState> {
+  const res = await fetch(`${BASE}/flash/settings`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    body: JSON.stringify(settings),
+  })
+  if (res.status === 401) clearAuthAndReload()
+  if (!res.ok) throw new Error('Failed to save flash settings')
+  return res.json()
+}

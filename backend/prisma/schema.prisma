@@ -66,3 +66,15 @@ model DailyCount {
 
   @@unique([cameraId, date])
 }
+
+// Strobe settings managed from the web app. Single row (id = 1); no row = defaults.
+model FlashSettings {
+  id            Int      @id @default(1)
+  flashSpeed    Int
+  flashLevel    Int
+  flashDuration Float
+  cooldown      Float
+  dedupWindow   Float
+  hlsLatency    Float
+  updatedAt     DateTime @updatedAt
+}

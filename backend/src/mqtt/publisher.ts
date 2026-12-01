@@ -17,7 +17,12 @@ const SPEED_FLOOR = Number(process.env.MQTT_SPEED_FLOOR ?? 0)
 // Estimated delay (s) between detection (ts) and the moment it shows on the kiosk
 // screen — encode + HLS segmenting + player buffer. Tune per kiosk; published so
 // the strobe schedules flash_at = ts + hls_latency_s without code changes.
-export const HLS_LATENCY_S = Number(process.env.HLS_LATENCY_S ?? 8)
+// Env value is the default; the web app's flash settings override it at runtime.
+export let HLS_LATENCY_S = Number(process.env.HLS_LATENCY_S ?? 8)
+
+export function setHlsLatency(seconds: number): void {
+  HLS_LATENCY_S = seconds
+}
 
 export type SpeedEvent = {
   feed: string
@@ -31,6 +36,25 @@ export type SpeedEvent = {
 }
 
 let client: MqttClient | null = null
+
+const connectHandlers: Array<() => void> = []
+const messageHandlers = new Map<string, (payload: unknown) => void>()
+
+/** Runs on every (re)connect. Register before connectMqtt(). */
+export function onMqttConnect(handler: () => void): void {
+  connectHandlers.push(handler)
+}
+
+/** Subscribes to a topic carrying JSON. Register before connectMqtt(). */
+export function onMqttMessage(topic: string, handler: (payload: unknown) => void): void {
+  messageHandlers.set(topic, handler)
+}
+
+/** Dropped while disconnected; connect handlers republish the current state. */
+export function publishRetained(topic: string, payload: unknown): void {
+  if (!client?.connected) return
+  client.publish(topic, JSON.stringify(payload), { qos: 1, retain: true })
+}
 
 // Lightweight observability for the dashboard health view.
 let publishCount = 0
@@ -78,7 +102,18 @@ export function connectMqtt(): void {
     connectTimeout: 10_000,
     clean: true,
   })
-  client.on('connect', () => console.log(`[mqtt] connected ${HOST}:${PORT} -> topic "${TOPIC}"`))
+  client.on('connect', () => {
+    console.log(`[mqtt] connected ${HOST}:${PORT} -> topic "${TOPIC}"`)
+    if (messageHandlers.size) client?.subscribe([...messageHandlers.keys()])
+    connectHandlers.forEach((handler) => handler())
+  })
+  client.on('message', (topic, raw) => {
+    try {
+      messageHandlers.get(topic)?.(JSON.parse(raw.toString()))
+    } catch (err) {
+      console.warn(`[mqtt] ignored invalid message on ${topic}:`, err)
+    }
+  })
   client.on('error', (err) => console.warn(`[mqtt] error: ${err.message}`))
   client.on('reconnect', () => console.warn('[mqtt] reconnecting…'))
 }
