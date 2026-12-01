@@ -15,6 +15,7 @@ import { AnnotatedEncoder } from './annotated-encoder'
 import { publishSpeed, HLS_LATENCY_S } from '../mqtt/publisher'
 import { ticketsEnabled } from '../flash/service'
 import { ticketWanted } from '../flash/settings'
+import { dayTotal } from '../flash/day-total'
 
 
 // With -re, frames arrive at ~source fps (~25) and drain at OUTPUT_FPS (17).
@@ -161,7 +162,12 @@ export class MJPEGStreamer extends EventEmitter {
           // Side-channel: publish confident speed events to MQTT (non-blocking).
           // Gated to Pi-assigned cameras only — no strobe for unassigned/tuning cams.
           if (this.displaySlot && msg.speedEvents) {
+            const isSpeeding = (kmh: number) => this.maxSpeedKmh !== null && kmh > this.maxSpeedKmh
+            // Speeders in one frame are already all in the count: number them in order.
+            let later = msg.speedEvents.filter((e) => isSpeeding(e.speedKmh)).length
             for (const e of msg.speedEvents) {
+              if (isSpeeding(e.speedKmh)) later--
+              const total = dayTotal(this.cameraId, msg.counts.speeders)
               const base = {
                 feed: this.cameraId,
                 location: this.location,
@@ -174,7 +180,7 @@ export class MJPEGStreamer extends EventEmitter {
                 vehicleClass: e.vehicleClass,
                 frameWidth: msg.frameWidth,
                 frameHeight: msg.frameHeight,
-                dailySpeeders: msg.counts.speeders,
+                dailySpeeders: total === undefined ? undefined : total - later,
               }
               // Attach a vehicle crop for flash-ticket-printer, switched from
               // the web app. It adds ~20-40 kB of base64 to the message, which
@@ -184,8 +190,8 @@ export class MJPEGStreamer extends EventEmitter {
               // not off arrival time, so the extra few ms are harmless.
               const wanted = ticketWanted(ticketsEnabled(), e.speedKmh, this.maxSpeedKmh)
               const box = msg.boxes.find((b) => b.id === e.trackId)
-              if (wanted && msg.annotatedJpeg && box) {
-                const jpeg = msg.annotatedJpeg
+              if (wanted && msg.rawJpeg && box) {
+                const jpeg = msg.rawJpeg
                 void cropVehicle(jpeg, box)
                   .then((crop) => publishSpeed({ ...base, snapshot: crop.toString('base64') }))
                   .catch((err) => {

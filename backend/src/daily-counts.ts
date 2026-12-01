@@ -1,5 +1,6 @@
 import { db } from './db'
 import { getStreamer } from './camera-worker'
+import { isLoaded, loadStored, markFlushed, speederDelta, startNewDay, undoFlush } from './flash/day-total'
 
 // Persists per-camera daily AB/BA/speeder totals into DailyCount, and resets the
 // live counters at local midnight.
@@ -19,6 +20,11 @@ function localMidnight(d = new Date()): Date {
 }
 let currentDay = localMidnight()
 
+async function loadToday(): Promise<void> {
+  if (isLoaded()) return
+  loadStored(await db.dailyCount.findMany({ where: { date: currentDay }, select: { cameraId: true, speeders: true } }))
+}
+
 async function flushDeltas(forDay: Date): Promise<void> {
   const cameras = await db.camera.findMany({ select: { id: true } })
   for (const cam of cameras) {
@@ -28,8 +34,9 @@ async function flushDeltas(forDay: Date): Promise<void> {
     const last = lastSeen.get(cam.id) ?? { AB: 0, BA: 0, speeders: 0 }
     const dAB = c.AB >= last.AB ? c.AB - last.AB : c.AB
     const dBA = c.BA >= last.BA ? c.BA - last.BA : c.BA
-    const dSp = c.speeders >= last.speeders ? c.speeders - last.speeders : c.speeders
+    const dSp = speederDelta(cam.id, c.speeders)
     lastSeen.set(cam.id, c)
+    markFlushed(cam.id, c.speeders)
     if (dAB === 0 && dBA === 0 && dSp === 0) continue
     try {
       await db.dailyCount.upsert({
@@ -38,13 +45,18 @@ async function flushDeltas(forDay: Date): Promise<void> {
         update: { directionAB: { increment: dAB }, directionBA: { increment: dBA }, speeders: { increment: dSp } },
       })
     } catch (e) {
+      undoFlush(cam.id, dSp)
       console.warn(`[daily] upsert failed for ${cam.id}:`, (e as Error).message)
     }
   }
 }
 
 export function startDailyCountPersistence(): void {
+  const load = () => loadToday().catch((e) => console.warn('[daily] load failed:', e))
+  void load()
   const tick = async () => {
+    // Before any flush, or rows written by this process would be counted twice.
+    await load()
     const todayMid = localMidnight()
     if (todayMid.getTime() !== currentDay.getTime()) {
       // Day rolled over: capture yesterday's final delta, reset the live counters
@@ -53,6 +65,7 @@ export function startDailyCountPersistence(): void {
       const cameras = await db.camera.findMany({ select: { id: true } })
       for (const cam of cameras) getStreamer(cam.id)?.resetDailyCounts()
       lastSeen.clear()
+      startNewDay()
       currentDay = todayMid
     } else {
       await flushDeltas(currentDay)
