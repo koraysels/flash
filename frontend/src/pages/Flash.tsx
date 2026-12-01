@@ -4,13 +4,19 @@ import { getFlashSettings, saveFlashSettings, type FlashSettings, type FlashSett
 import { Button, PageHeader, Panel } from '../components/ui/primitives'
 import { Spinner } from '../components/ui/Spinner'
 
-const FIELDS: Array<{ key: keyof FlashSettings; label: string; unit: string }> = [
+type NumberKey = Exclude<keyof FlashSettings, 'ticketsEnabled'>
+
+const FIELDS: Array<{ key: NumberKey; label: string; unit: string }> = [
   { key: 'flashSpeed', label: 'Flitssnelheid', unit: '' },
   { key: 'flashLevel', label: 'Helderheid', unit: '' },
   { key: 'flashDuration', label: 'Flitsduur', unit: 's' },
   { key: 'cooldown', label: 'Minimum tussen flitsen', unit: 's' },
   { key: 'dedupWindow', label: 'Zelfde auto negeren', unit: 's' },
   { key: 'hlsLatency', label: 'Beeldvertraging', unit: 's' },
+]
+
+const TICKET_FIELDS: Array<{ key: NumberKey; label: string; unit: string }> = [
+  { key: 'ticketMinOver', label: 'Pas printen vanaf', unit: 'km/u te snel' },
 ]
 
 function AckStatus({ ack }: { ack: FlashSettingsState['ack'] }) {
@@ -39,13 +45,17 @@ export default function Flash() {
   }
 
   const { settings, limits, ack } = data
-  const value = (key: keyof FlashSettings) => edits[key] ?? String(settings[key])
+  const value = (key: NumberKey) => edits[key] ?? String(settings[key])
+
+  function fields(): FlashSettings {
+    const next = { ...settings }
+    for (const { key } of [...FIELDS, ...TICKET_FIELDS]) next[key] = Number(value(key))
+    return next
+  }
 
   function submit(e: FormEvent) {
     e.preventDefault()
-    const next = { ...settings }
-    for (const { key } of FIELDS) next[key] = Number(value(key))
-    save.mutate(next)
+    save.mutate(fields())
   }
 
   return (
@@ -76,6 +86,45 @@ export default function Flash() {
             {save.isError ? <span className="text-danger">✗ Opslaan mislukt</span> : <AckStatus ack={ack} />}
           </div>
         </form>
+      </Panel>
+
+      <PageHeader eyebrow="Flash · kassabon" title="Tickets" />
+      <Panel>
+        <div className="space-y-3">
+          <label className="flex items-center gap-3 text-xs">
+            <span className="flex-1 uppercase tracking-widest">Tickets printen</span>
+            <button
+              type="button"
+              onClick={() => save.mutate({ ...fields(), ticketsEnabled: !settings.ticketsEnabled })}
+              disabled={save.isPending}
+              className={`border-2 border-black px-3 py-1 text-sm uppercase tracking-widest ${
+                settings.ticketsEnabled ? 'bg-black text-white' : ''
+              }`}
+            >
+              {settings.ticketsEnabled ? 'Aan' : 'Uit'}
+            </button>
+          </label>
+          {TICKET_FIELDS.map(({ key, label, unit }) => (
+            <label key={key} className="flex items-center gap-3 text-xs">
+              <span className="flex-1 uppercase tracking-widest">{label}</span>
+              <input
+                type="number"
+                required
+                min={limits[key].min}
+                max={limits[key].max}
+                step={limits[key].integer ? 1 : 'any'}
+                value={value(key)}
+                onChange={(e) => setEdits({ ...edits, [key]: e.target.value })}
+                className="w-24 border-2 border-black px-2 py-1 text-sm tabular-nums"
+              />
+              <span className="w-28 text-stone-400 tabular-nums">{unit}</span>
+            </label>
+          ))}
+          <p className="text-xs text-stone-500">
+            Printer hangt aan Pi 2. Staat dit aan, dan gaat er een foto mee met elke
+            overtreding — zonder foto print de bon niet.
+          </p>
+        </div>
       </Panel>
     </div>
   )

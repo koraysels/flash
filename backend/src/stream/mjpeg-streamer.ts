@@ -13,9 +13,8 @@ import { DEFAULT_TRACKER_CONFIG } from '../ai/tracker'
 import { resolveFfmpegPath } from './ffmpeg-path'
 import { AnnotatedEncoder } from './annotated-encoder'
 import { publishSpeed, HLS_LATENCY_S } from '../mqtt/publisher'
+import { ticketConfig } from '../flash/service'
 
-/** Attach a vehicle crop to speed events (consumed by flash-ticket-printer). */
-const SNAPSHOT_ENABLED = process.env.FLASH_SNAPSHOT === '1'
 
 // With -re, frames arrive at ~source fps (~25) and drain at OUTPUT_FPS (17).
 // Net accumulation ~8 fps; queue fills after ~2 s. Cap at 2 s to limit latency.
@@ -171,13 +170,17 @@ export class MJPEGStreamer extends EventEmitter {
                 frameHeight: msg.frameHeight,
                 dailySpeeders: msg.counts.speeders,
               }
-              // Attach a vehicle crop for flash-ticket-printer. Off by default:
-              // it adds ~20-40 kB of base64 to every speed message, which the
-              // strobe consumer does not need. Cropping is async, so publish
-              // happens on the next tick — the strobe schedules off `ts`, not
-              // off arrival time, so the extra few ms are harmless.
+              // Attach a vehicle crop for flash-ticket-printer, switched from
+              // the web app. It adds ~20-40 kB of base64 to the message, which
+              // the strobe consumer does not need, so it only rides along for
+              // events that will actually be printed. Cropping is async, so
+              // publish happens on the next tick — consumers schedule off `ts`,
+              // not off arrival time, so the extra few ms are harmless.
+              const { enabled, minOver } = ticketConfig()
+              const overBy = this.maxSpeedKmh !== null ? e.speedKmh - this.maxSpeedKmh : -1
+              const wanted = enabled && overBy >= minOver && overBy > 0
               const box = msg.boxes.find((b) => b.id === e.trackId)
-              if (SNAPSHOT_ENABLED && msg.annotatedJpeg && box) {
+              if (wanted && msg.annotatedJpeg && box) {
                 const jpeg = msg.annotatedJpeg
                 void cropVehicle(jpeg, box)
                   .then((crop) => publishSpeed({ ...base, snapshot: crop.toString('base64') }))
