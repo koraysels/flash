@@ -23,6 +23,8 @@ services:
       MQTT_PASS: ${MQTT_PASS:-}
       MQTT_TOPIC: ${MQTT_TOPIC:-krocky/speed}
       MQTT_SPEED_FLOOR: ${MQTT_SPEED_FLOOR:-0}
+      # Attach a vehicle crop to speed events (flash-ticket-printer consumes it)
+      FLASH_SNAPSHOT: ${FLASH_SNAPSHOT:-0}
       HLS_LATENCY_S: ${HLS_LATENCY_S:-8}
       # Detection model: traffic_detector (custom, default) | yolov8s | yolov8m
       FLASH_MODEL: ${FLASH_MODEL:-traffic_detector}

@@ -7,11 +7,14 @@ import { tmpdir } from 'os'
 import { emitFrame } from '../socket/server'
 import { db } from '../db'
 import type { WorkerInitData, WorkerResultMsg } from './ai-worker'
+import { cropVehicle } from './snapshot'
 import type { TrackerConfig } from '../ai/tracker'
 import { DEFAULT_TRACKER_CONFIG } from '../ai/tracker'
 import { resolveFfmpegPath } from './ffmpeg-path'
 import { AnnotatedEncoder } from './annotated-encoder'
 import { publishSpeed, HLS_LATENCY_S } from '../mqtt/publisher'
+import { ticketConfig } from '../flash/service'
+
 
 // With -re, frames arrive at ~source fps (~25) and drain at OUTPUT_FPS (17).
 // Net accumulation ~8 fps; queue fills after ~2 s. Cap at 2 s to limit latency.
@@ -158,7 +161,7 @@ export class MJPEGStreamer extends EventEmitter {
           // Gated to Pi-assigned cameras only — no strobe for unassigned/tuning cams.
           if (this.displaySlot && msg.speedEvents) {
             for (const e of msg.speedEvents) {
-              publishSpeed({
+              const base = {
                 feed: this.cameraId,
                 location: this.location,
                 direction: e.direction,
@@ -167,7 +170,29 @@ export class MJPEGStreamer extends EventEmitter {
                 maxSpeedKmh: this.maxSpeedKmh,
                 ts: e.ts,
                 hls_latency_s: HLS_LATENCY_S,
-              })
+                vehicleClass: e.vehicleClass,
+                frameWidth: msg.frameWidth,
+                frameHeight: msg.frameHeight,
+                dailySpeeders: msg.counts.speeders,
+              }
+              // Attach a vehicle crop for flash-ticket-printer, switched from
+              // the web app. It adds ~20-40 kB of base64 to the message, which
+              // the strobe consumer does not need, so it only rides along for
+              // events that will actually be printed. Cropping is async, so
+              // publish happens on the next tick — consumers schedule off `ts`,
+              // not off arrival time, so the extra few ms are harmless.
+              const { enabled, minOver } = ticketConfig()
+              const overBy = this.maxSpeedKmh !== null ? e.speedKmh - this.maxSpeedKmh : -1
+              const wanted = enabled && overBy >= minOver && overBy > 0
+              const box = msg.boxes.find((b) => b.id === e.trackId)
+              if (wanted && msg.annotatedJpeg && box) {
+                const jpeg = msg.annotatedJpeg
+                void cropVehicle(jpeg, box)
+                  .then((crop) => publishSpeed({ ...base, snapshot: crop.toString('base64') }))
+                  .catch(() => publishSpeed(base))
+              } else {
+                publishSpeed(base)
+              }
               // Persist speeders (only) for the history speed stats. Fire-and-forget
               // with a swallowed error so a DB hiccup never stalls the live pipeline.
               if (e.direction && this.maxSpeedKmh !== null && e.speedKmh > this.maxSpeedKmh) {

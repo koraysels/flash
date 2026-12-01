@@ -28,7 +28,12 @@ Keys are **camelCase** (`trackId`/`speedKmh`/`maxSpeedKmh`); only `hls_latency_s
   "speedKmh": 138.4,
   "maxSpeedKmh": 120,
   "ts": 1750800000.123,
-  "hls_latency_s": 8.0
+  "hls_latency_s": 8.0,
+  "vehicleClass": "car",
+  "frameWidth": 1920,
+  "frameHeight": 1080,
+  "dailySpeeders": 7,
+  "snapshot": "<base64 jpeg>"
 }
 ```
 
@@ -42,6 +47,10 @@ Keys are **camelCase** (`trackId`/`speedKmh`/`maxSpeedKmh`); only `hls_latency_s
 | `maxSpeedKmh` | int \| null | Posted limit for this feed. `null` if the camera is uncalibrated / no limit set. |
 | `ts` | float | Unix epoch **seconds** of the real detection moment (the frame's ingest time). NOT when the message was sent. |
 | `hls_latency_s` | float | Estimated delay between `ts` and when that moment is visible on the kiosk screen (encode + HLS segmenting + player buffer). |
+| `vehicleClass` | string | Detected class: `car`, `truck`, `bus`, `motorcycle`. |
+| `frameWidth` / `frameHeight` | int | Source frame size the box was measured in. |
+| `dailySpeeders` | int | Speeders counted on this camera today, this one included — the same counter the dashboard shows. Reset at local midnight, and by a worker restart or a manual reset-counts. |
+| `snapshot` | string \| absent | Base64 JPEG crop of the vehicle (padding included, max 480px wide), taken from the annotated frame. Only present when the backend runs with `FLASH_SNAPSHOT=1`; it adds ~20-40 kB per message, so it is off unless a consumer needs it. Consumed by `flash-ticket-printer`. |
 
 ## How the strobe should use it
 

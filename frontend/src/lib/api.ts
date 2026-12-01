@@ -274,11 +274,13 @@ export type FlashSettings = {
   cooldown: number
   dedupWindow: number
   hlsLatency: number
+  ticketsEnabled: boolean
+  ticketMinOver: number
 }
 
 export type FlashSettingsState = {
   settings: FlashSettings
-  limits: Record<keyof FlashSettings, { min: number; max: number; integer?: boolean }>
+  limits: Record<Exclude<keyof FlashSettings, 'ticketsEnabled'>, { min: number; max: number; integer?: boolean }>
   ack: { ok: boolean; appliedAt: number } | null
 }
 
