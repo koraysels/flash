@@ -189,7 +189,10 @@ export class MJPEGStreamer extends EventEmitter {
                 const jpeg = msg.annotatedJpeg
                 void cropVehicle(jpeg, box)
                   .then((crop) => publishSpeed({ ...base, snapshot: crop.toString('base64') }))
-                  .catch(() => publishSpeed(base))
+                  .catch((err) => {
+                    console.warn(`[mjpeg:${this.cameraId}] vehicle crop failed, no ticket: ${err}`)
+                    publishSpeed(base)
+                  })
               } else {
                 publishSpeed(base)
               }
