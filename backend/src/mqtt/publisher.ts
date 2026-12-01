@@ -28,6 +28,14 @@ export type SpeedEvent = {
   maxSpeedKmh: number | null
   ts: number
   hls_latency_s : number
+  // Added for flash-ticket-printer; omitted when FLASH_SNAPSHOT is off.
+  vehicleClass?: string
+  frameWidth?: number
+  frameHeight?: number
+  /** Speeders counted on this camera today, this one included. */
+  dailySpeeders?: number
+  /** Base64 JPEG crop of the vehicle, padding included. */
+  snapshot?: string
 }
 
 let client: MqttClient | null = null
