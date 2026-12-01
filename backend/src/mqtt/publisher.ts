@@ -146,6 +146,12 @@ export function publishSpeed(e: SpeedEvent): void {
     maxSpeedKmh: e.maxSpeedKmh,
     ts: e.ts,
     hls_latency_s: e.hls_latency_s,
+    // For flash-ticket-printer. JSON.stringify drops the ones that are undefined.
+    vehicleClass: e.vehicleClass,
+    frameWidth: e.frameWidth,
+    frameHeight: e.frameHeight,
+    dailySpeeders: e.dailySpeeders,
+    snapshot: e.snapshot,
   })
   client.publish(TOPIC, payload, { qos: 0 })
   publishCount++
