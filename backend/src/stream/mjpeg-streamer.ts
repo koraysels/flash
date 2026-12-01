@@ -23,6 +23,9 @@ const OUTPUT_FPS = 24
 // budget (fewer socket frame-events + canvas redraws) so MJPEG video stays smooth.
 const AI_FPS = 20
 const AI_INTERVAL_MS = 1000 / AI_FPS
+// ffmpeg can hang without emitting 'error' or 'end'. HLS segments are ~10 s, so
+// 30 s without a frame is a stall and not a normal delivery gap.
+const STALL_TIMEOUT_MS = 30_000
 
 type Box = { id: number; class: string; speedKmh: number | null; x1: number; y1: number; x2: number; y2: number }
 
@@ -71,6 +74,8 @@ export class MJPEGStreamer extends EventEmitter {
   // Restart backoff: quick first retry, then exponential up to 30 s
   private retryCount = 0
   private spawnedAt = 0
+  private stallTimer: ReturnType<typeof setInterval> | null = null
+  private lastFrameAt = 0
   private static readonly RETRY_DELAYS = [0, 500, 2_000, 5_000, 15_000, 30_000]
 
   constructor(
@@ -226,6 +231,7 @@ export class MJPEGStreamer extends EventEmitter {
 
   stop(): void {
     this.running = false
+    this.disarmStallWatchdog()
     if (this.dequeueTimer) { clearTimeout(this.dequeueTimer); this.dequeueTimer = null }
     if (this.aiDispatchTimer) { clearTimeout(this.aiDispatchTimer); this.aiDispatchTimer = null }
     this.frameQueue = []
@@ -345,6 +351,7 @@ export class MJPEGStreamer extends EventEmitter {
         console.log(`[mjpeg:${this.cameraId}] ffmpeg started → ${this.streamUrl}`)
       })
       .on('error', (err: Error) => {
+        this.disarmStallWatchdog()
         if (!this.running) return
         if (Date.now() - this.spawnedAt > 10_000) this.retryCount = 0
         const delay = MJPEGStreamer.RETRY_DELAYS[Math.min(this.retryCount, MJPEGStreamer.RETRY_DELAYS.length - 1)]
@@ -353,6 +360,7 @@ export class MJPEGStreamer extends EventEmitter {
         setTimeout(() => { if (this.running) this.spawn() }, delay)
       })
       .on('end', () => {
+        this.disarmStallWatchdog()
         if (!this.running) return
         // Live HLS stream ended unexpectedly — restart
         const delay = MJPEGStreamer.RETRY_DELAYS[Math.min(this.retryCount, MJPEGStreamer.RETRY_DELAYS.length - 1)]
@@ -376,13 +384,34 @@ export class MJPEGStreamer extends EventEmitter {
         if (e === -1) { buf = s > 0 ? buf.slice(s) : buf; break }
         const frame = buf.slice(s, e + 2)
         buf = buf.slice(e + 2)
+        this.lastFrameAt = Date.now()
         // Push into queue; if we're at the cap, drop the oldest frame
         if (this.frameQueue.length >= MAX_QUEUE) this.frameQueue.shift()
         this.frameQueue.push({ jpeg: frame, ts: Date.now() })
       }
     })
 
+    this.armStallWatchdog()
     this.ffmpegProc.run()
+  }
+
+  // Only kills: the resulting 'error' event drives the normal retry path, so
+  // there is never a second ffmpeg running next to the hung one.
+  private armStallWatchdog(): void {
+    this.disarmStallWatchdog()
+    this.lastFrameAt = Date.now()
+    this.stallTimer = setInterval(() => {
+      const silentMs = Date.now() - this.lastFrameAt
+      if (silentMs < STALL_TIMEOUT_MS) return
+      console.error(`[mjpeg:${this.cameraId}] no frames for ${silentMs} ms, killing ffmpeg`)
+      this.lastFrameAt = Date.now()
+      this.ffmpegProc?.kill('SIGKILL')
+    }, 5_000)
+  }
+
+  private disarmStallWatchdog(): void {
+    if (this.stallTimer) clearInterval(this.stallTimer)
+    this.stallTimer = null
   }
 
   private onRawFrame(jpeg: Buffer, isNewFrame: boolean, frameTime: number): void {
