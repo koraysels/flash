@@ -1,6 +1,18 @@
 import { db } from '../db'
 import type { SpeedEvent } from '../mqtt/publisher'
 import { emitTicket } from '../socket/server'
+import { onMqttMessage } from '../mqtt/publisher'
+import { FIRED_TOPIC, TicketRelease } from './timing'
+
+const release = new TicketRelease()
+
+/** Call before connectMqtt(), so the flash/fired subscription is in place. */
+export function startTicketTiming(): void {
+  onMqttMessage(FIRED_TOPIC, (payload) => {
+    const f = payload as { feed?: unknown; trackId?: unknown } | null
+    if (typeof f?.feed === 'string' && typeof f.trackId === 'number') release.onFired(f.feed, f.trackId)
+  })
+}
 
 /** Tickets kept for the Tickets page; at ~4 kB a photo this is a few MB. */
 export const KEEP = Number(process.env.TICKETS_KEEP ?? 2000)
@@ -14,7 +26,9 @@ export async function saveTicket(event: SpeedEvent, jpeg: Buffer): Promise<void>
   const { snapshot: _s, ...data } = event
   try {
     const row = await db.ticket.create({ data: { cameraId: event.feed, data, jpeg } })
-    emitTicket({ id: row.id, createdAt: row.createdAt.toISOString(), event: data })
+    const meta = { id: row.id, createdAt: row.createdAt.toISOString(), event: data }
+    const dueAt = (event.ts + (event.hls_latency_s ?? 0)) * 1000
+    release.hold(event.feed, event.trackId, dueAt, () => emitTicket(meta))
     if (++sincePrune >= 100) {
       sincePrune = 0
       const cutoff = await db.ticket.findFirst({ orderBy: { id: 'desc' }, skip: KEEP, select: { id: true } })
