@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useCameras } from '../hooks/useCameras'
 import { useCameraFeed } from '../hooks/useCameraFeed'
 import { CameraStream } from '../components/CameraStream'
+import { HLSVideoStream } from '../components/HLSVideoStream'
 import { Camera, resetCounts, testMqttFlash, setDisplaySlot, DISPLAY_SLOTS } from '../lib/api'
 import type { TrapMeasurement } from '../hooks/useCameraFeed'
 import { Spinner, LoadingOverlay } from '../components/ui/Spinner'
@@ -71,6 +72,9 @@ function CameraCard({ cam, num }: { cam: Camera; num: number }) {
   }
 
   const calibrated = cam.homographyMatrix?.length === 9
+  // Cameras without a Pi slot run no detection (backend FLASH_DETECT_ALL=0):
+  // show their plain live picture instead of waiting for AI frames forever.
+  const viewOnly = !cam.displaySlot && !active
 
   return (
     <div className="border-2 border-black bg-white">
@@ -83,7 +87,9 @@ function CameraCard({ cam, num }: { cam: Camera; num: number }) {
             <p className="text-xs text-stone-500 truncate">{cam.location}</p>
           </div>
         </div>
-        {active ? (
+        {viewOnly ? (
+          <span className="text-xs text-stone-500 border border-stone-300 px-2 py-0.5 shrink-0">ALLEEN BEELD</span>
+        ) : active ? (
           <div className="flex items-center gap-3 text-xs tabular-nums shrink-0">
             <span className="text-stone-400">{videoFps}fps</span>
             <span className="border border-black px-1.5 py-0.5 flex items-center gap-1">
@@ -100,6 +106,9 @@ function CameraCard({ cam, num }: { cam: Camera; num: number }) {
       </div>
 
       <div className="relative">
+        {viewOnly ? (
+          <HLSVideoStream cameraId={cam.id} vehicles={[]} frameSize={null} className="aspect-[4/3] w-full bg-black" />
+        ) : (
         <CameraStream
           cameraId={cam.id}
           lineA={cam.countingLineA}
@@ -109,7 +118,8 @@ function CameraCard({ cam, num }: { cam: Camera; num: number }) {
           maxSpeedKmh={cam.maxSpeedKmh}
           className="aspect-[4/3]"
         />
-        {!active && <LoadingOverlay label="Opstarten…" sub="camera verbindt / herstart — even wachten" />}
+        )}
+        {!active && !viewOnly && <LoadingOverlay label="Opstarten…" sub="camera verbindt / herstart — even wachten" />}
       </div>
 
       <div className="grid grid-cols-3 border-t-2 border-black">
