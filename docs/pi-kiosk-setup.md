@@ -1,151 +1,193 @@
-# Raspberry Pi Kiosk Setup — Flash Annotated Display
+# Raspberry Pi Kiosk — Setup & CLI Runbook
 
-Each Pi shows **one camera, fullscreen**, playing the backend's annotated H.264/HLS
-stream (boxes + counts HUD burned into the video). No app chrome, no scrollbar.
+Wat er op de Pi's draait, hoe je de browser vanaf de CLI reset, en wat er
+geregeld is zodat een Pi na een stroomonderbreking vanzelf terugkomt zonder
+wifi- of andere dialogen.
 
-The kiosk route is `/display/<cameraId>`. The video source it loads is
-`/api/cameras/<cameraId>/annotated/index.m3u8` (served on demand — the encoder
-starts when the first segment is requested and idle-stops ~15 s after the last).
+## De Pi's
 
-## 1. Put the host and the Pis on Tailscale
+| Slot          | Hostname      | Tailscale IP     | SSH user  |
+| ------------- | ------------- | ---------------- | --------- |
+| `FLASH-PI-01` | `FLASH-PI-01` | `100.74.132.2`   | `flashpi` |
+| `FLASH-PI-02` | `FLASH-PI-02` | `100.88.211.89`  | `flashpi` |
+| `FLASH-PI-03` | `FLASH-PI-03` | `100.110.131.31` | `flashpi` |
 
-Direct WireGuard between the Pi and the rtx4090 host avoids the Cloudflare tunnel
-(no websocket-idle limits, lower latency, more stable). The Cloudflare tunnel stays
-for public access.
-
-On the **rtx4090 host** and on **each Pi**:
-
-```bash
-curl -fsSL https://tailscale.com/install.sh | sh
-sudo tailscale up
-```
-
-Note the host's tailnet name (MagicDNS, e.g. `rtx4090-win10`) or its `100.x.y.z`
-address. From a Pi, confirm the backend is reachable (replace `<id>` with a running
-camera id):
+Alles loopt over Tailscale. Staat Tailscale op je Mac uit, dan lijkt alles
+"down" terwijl de Pi's gewoon draaien:
 
 ```bash
-curl -sI http://<tailnet-host>/display/<id>          # 200 (HTML)
-curl -s  http://<tailnet-host>/api/cameras/<id>/annotated/index.m3u8 | head   # #EXTM3U after ~1-3s
+/Applications/Tailscale.app/Contents/MacOS/Tailscale status   # check
+/Applications/Tailscale.app/Contents/MacOS/Tailscale up       # aanzetten
 ```
 
-> The frontend (nginx) listens on port 80 in its container; ensure that port is
-> published on the host and reachable over the tailnet (the existing public setup
-> already exposes the frontend — use the same host:port over Tailscale).
+## Runtime-pad
 
-## 2. Player — mpv (recommended) or Chromium
+De Pi opent Flash niet rechtstreeks, maar een lokale loader-pagina:
 
-The annotated stream is a self-contained H.264 HLS with the boxes + HUD burned
-into the video, so the Pi does **not** need a browser. A native player is lighter
-and more reliable for an unattended kiosk.
+```
+labwc autostart  ->  ~/FLASH/flash-kiosk/deploy/kiosk.sh
+                      |
+                      +- python3 -m http.server 8099 (serveert loader.html)
+                      +- chromium --kiosk --app=http://127.0.0.1:8099/loader.html?url=<TARGET>
+                                                                                      |
+                              https://flash.cursorpointer.be/display/FLASH-PI-0X <----+
+```
 
-### Option A — mpv (recommended, no browser)
+`kiosk.sh` leidt de URL af uit de **hostname**, dus dezelfde regel werkt op elke
+Pi. De loader toont zwart i.p.v. een Chrome-foutpagina als de server even weg is,
+en blijft pollen tot de feed terug is.
+
+De `while true`-lus in `kiosk.sh` is de watchdog: valt Chromium om, dan start hij
+2 seconden later opnieuw. **Daarom komt het venster terug na een kale
+`pkill chromium`** — dat is de bedoeling, geen bug.
+
+## `flash-kiosk` — browser resetten via CLI
+
+Op elke Pi staat `/usr/local/bin/flash-kiosk`. Draai het op de Pi zelf, of
+vanaf je Mac met `ssh flashpi@<ip> "flash-kiosk <cmd>"`.
+
+| Commando               | Wat het doet                                                       | Wanneer                                 |
+| ---------------------- | ------------------------------------------------------------------ | --------------------------------------- |
+| `flash-kiosk status`   | kiosk/chromium/loader-PIDs, actieve URL, HTTP-code feed, netwerk    | eerste check, altijd                    |
+| `flash-kiosk restart`  | kill Chromium, watchdog herstart hem binnen ~2s                     | pagina hangt of stream bevroren         |
+| `flash-kiosk reload`   | stuurt F5 naar de kiosk (valt terug op `restart`)                   | lichte hik                              |
+| `flash-kiosk hard`     | stopt `kiosk.sh` + Chromium + loader, start `kiosk.sh` opnieuw      | verkeerde URL, watchdog zelf vastgelopen |
+| `flash-kiosk wipe`     | wist `~/.config/chromium` (cache/sessie) en start opnieuw           | rare renderfouten, corrupte cache       |
+| `flash-kiosk stop`     | alles uit en **uit laten**                                          | onderhoud                               |
+| `flash-kiosk start`    | `kiosk.sh` weer starten                                             | na `stop`                               |
+| `flash-kiosk session`  | herstart `lightdm` (hele desktopsessie)                             | compositor/Wayland zelf is stuk         |
+| `flash-kiosk shot [p]` | screenshot via `grim` (default `/tmp/kiosk.png`)                    | zien wat het scherm écht toont          |
+| `flash-kiosk url`      | print de URL waar de kiosk op staat                                 | controleren of het juiste slot draait   |
+| `flash-kiosk logs`     | laatste kiosk-, xsession- en journal-regels                         | uitzoeken waarom hij omviel             |
+
+### Escalatieladder
+
+Ga van licht naar zwaar; stop zodra het beeld terug is.
 
 ```bash
-sudo apt install mpv
-mpv --fullscreen --no-osc --no-input-default-bindings --really-quiet \
-    --loop=inf --hwdec=auto \
-    "http://<tailnet-host>/api/cameras/<cameraId>/annotated/index.m3u8"
+PI=100.110.131.31                                  # of .2 / .89
+
+ssh flashpi@$PI "flash-kiosk status"               # 1. wat is er aan de hand
+ssh flashpi@$PI "flash-kiosk restart"              # 2. alleen de browser
+ssh flashpi@$PI "flash-kiosk hard"                 # 3. launcher + browser
+ssh flashpi@$PI "flash-kiosk wipe"                 # 4. profiel weg, schone start
+ssh flashpi@$PI "flash-kiosk session"              # 5. desktopsessie
+ssh flashpi@$PI "sudo systemctl reboot"            # 6. reboot (komt vanzelf terug)
 ```
 
-`--hwdec=auto` uses the Pi's hardware H.264 decoder. Autostart via a systemd user
-service (`~/.config/systemd/user/flash-kiosk.service`):
-```ini
-[Unit]
-Description=Flash kiosk (mpv)
-After=graphical-session.target
-
-[Service]
-ExecStart=/usr/bin/mpv --fullscreen --no-osc --no-input-default-bindings --really-quiet --loop=inf --hwdec=auto "http://<tailnet-host>/api/cameras/<cameraId>/annotated/index.m3u8"
-Restart=always
-RestartSec=3
-
-[Install]
-WantedBy=default.target
-```
-Enable: `systemctl --user enable --now flash-kiosk.service`
-
-> mpv plays the playlist URL directly — the browser `/display/<cameraId>` route is
-> NOT needed on the Pi unless you want extra client-side overlays on top.
-
-Confirm hardware decode is actually used (not software → stutter):
-```bash
-mpv --msg-level=vd=v "<url>" 2>&1 | grep -i "using hardware"
-```
-If it doesn't engage, force the Pi V4L2 decoder: `--hwdec=v4l2m2m` (or
-`--hwdec=drm` on some Pi OS builds). The stream is encoded H.264 High@4.0 with no
-B-frames specifically so the Pi 4/5 VideoCore decodes it in hardware.
-
-### Option B — Chromium kiosk autostart (per Pi)
-
-Install Chromium if needed (`sudo apt install chromium-browser`). One Pi → one
-`cameraId`.
-
-Launch command:
+### Screenshot ophalen naar je Mac
 
 ```bash
-chromium-browser --kiosk --noerrdialogs --disable-infobars \
-  --autoplay-policy=no-user-gesture-required \
-  --check-for-update-interval=31536000 \
-  --enable-features=VaapiVideoDecoder,VaapiVideoDecodeLinuxGL \
-  --use-gl=egl --ignore-gpu-blocklist --enable-accelerated-video-decode \
-  --app="http://<tailnet-host>/display/<cameraId>"
+PI=100.110.131.31
+ssh flashpi@$PI "flash-kiosk shot /tmp/kiosk.png" && \
+  scp flashpi@$PI:/tmp/kiosk.png /tmp/kiosk.png && open /tmp/kiosk.png
 ```
 
-> The HW-decode flags matter on the Pi — without them Chromium software-decodes
-> H.264 and stutters. Verify at `chrome://gpu` → "Video Decode: Hardware
-> accelerated". Use the Chromium path when you want extra **client-side overlays**
-> on top of the burned-in video (add them in `frontend/src/pages/PiDisplay.tsx`);
-> otherwise mpv is lighter.
+`grim` heeft de Wayland-sessie nodig. `flash-kiosk` zet `XDG_RUNTIME_DIR` en
+`WAYLAND_DISPLAY` zelf, dus over SSH werkt dit gewoon. Roep je `grim` los aan,
+dan moet dat er zelf bij:
 
-Autostart options (pick one):
-
-**LXDE autostart** (`~/.config/lxsession/LXDE-pi/autostart`):
-```
-@xset s off
-@xset -dpms
-@xset s noblank
-@chromium-browser --kiosk --noerrdialogs --disable-infobars --autoplay-policy=no-user-gesture-required --app=http://<tailnet-host>/display/<cameraId>
+```bash
+ssh flashpi@$PI "XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-0 grim /tmp/kiosk.png"
 ```
 
-**systemd user service** (`~/.config/systemd/user/flash-kiosk.service`):
-```ini
-[Unit]
-Description=Flash kiosk display
-After=graphical-session.target
+### Alle drie in één keer
 
-[Service]
-ExecStart=/usr/bin/chromium-browser --kiosk --noerrdialogs --disable-infobars --autoplay-policy=no-user-gesture-required --app=http://<tailnet-host>/display/<cameraId>
-Restart=always
-
-[Install]
-WantedBy=default.target
+```bash
+for PI in 100.74.132.2 100.88.211.89 100.110.131.31; do
+  echo "=== $PI ==="; ssh -o ConnectTimeout=8 flashpi@$PI "flash-kiosk status"
+done
 ```
-Enable: `systemctl --user enable --now flash-kiosk.service`
 
-## 3. Verify on the Pi
+## Reboot-overleving
 
-Boot the Pi. Expected:
+Wat er geregeld is zodat een Pi na stroomverlies vanzelf terugkomt:
 
-- Chromium opens fullscreen to the camera, **no scrollbar, no chrome**.
-- Video plays **smoothly** (H.264 hardware-decoded by the Pi).
-- **Boxes + counts HUD are part of the video** and track perfectly — no ghost,
-  no freeze, no lag.
-- A few seconds of startup latency is normal (HLS warm-up).
+| Onderdeel            | Waar                                              | Effect                                        |
+| -------------------- | ------------------------------------------------- | --------------------------------------------- |
+| Autologin (grafisch) | `/etc/lightdm/lightdm.conf` → `autologin-user=flashpi`, `autologin-session=LXDE-pi-labwc` | desktop start zonder inloggen                 |
+| Autologin (tty)      | `/etc/systemd/system/getty@tty1.service.d/autologin.conf` | console-sessie zonder inloggen                |
+| Kiosk-autostart      | `~/.config/labwc/autostart` → `~/FLASH/flash-kiosk/deploy/kiosk.sh &` | kiosk start bij elke login                    |
+| Boot-race fix        | `kiosk.sh` wacht tot `wayland-0` bestaat (max 30s) | geen zwart scherm doordat Chromium te vroeg start |
+| Watchdog             | `while true` in `kiosk.sh`                        | Chromium-crash = herstart na 2s               |
+| Netwerk              | NetworkManager-profielen (eth0 + `preconfigured` wifi), wifi-land `BE` | verbindt vanzelf, geen wifi-dialoog           |
 
-If playback stutters:
+### Dialogen die zijn uitgezet
 
-- Confirm hardware decode is active: open `chrome://gpu` → "Video Decode" should be
-  hardware-accelerated.
-- Confirm the stream is H.264 (the backend uses `h264_nvenc`, with `libx264`
-  fallback — both are H.264; the Pi decodes H.264 in hardware).
-- Confirm you are hitting the **Tailscale** host, not the Cloudflare hostname.
+- **Eerste-start-wizard (`piwiz`)** en **wachtwoord-nag (`pprompt`)** —
+  overschreven met `Hidden=true` in `~/.config/autostart/piwiz.desktop` en
+  `~/.config/autostart/pprompt.desktop`. Dit zijn precies de schermen die om
+  wifi/land/wachtwoord vragen en over de kiosk komen te staan.
+- **Chromium "Herstel pagina's?"** — een harde power-off laat `exit_type` op
+  `Crashed` staan. `kiosk.sh` zet `exit_type` bij elke start terug op `Normal`
+  vóór het starten, bovenop de `--disable-session-crashed-bubble`-vlag.
+- **Infobars / vertaalbalk / update-prompts** — uit via Chromium-vlaggen in
+  `kiosk.sh` (`--noerrdialogs --disable-infobars --disable-translate
+  --disable-component-update --check-for-update-interval=31536000`).
 
-## Notes
+### Zelfde hardening op een nieuwe/herstelde Pi
 
-- The annotated encoder is **on-demand**: if no Pi is watching a camera, no encoder
-  runs for it (saves NVENC sessions / CPU). It starts within ~1–3 s of the first
-  playlist request and idle-stops ~15 s after the last segment pull.
-- The interactive dashboard (`/`, calibration) is unchanged — it still uses the
-  MJPEG + live canvas overlay for low-latency interaction. Only the kiosk uses the
-  annotated HLS stream.
+```bash
+# 1. wizard- en wachtwoord-dialoog uitzetten
+mkdir -p ~/.config/autostart
+for n in pprompt piwiz; do
+  printf '[Desktop Entry]\nType=Application\nName=%s\nExec=/bin/true\nHidden=true\nNoDisplay=true\nX-GNOME-Autostart-enabled=false\n' "$n" > ~/.config/autostart/$n.desktop
+done
+
+# 2. kiosk-autostart
+mkdir -p ~/.config/labwc
+grep -q kiosk.sh ~/.config/labwc/autostart 2>/dev/null || \
+  echo '~/FLASH/flash-kiosk/deploy/kiosk.sh &' >> ~/.config/labwc/autostart
+
+# 3. autologin + wifi-land
+sudo raspi-config nonint do_boot_behaviour B4      # desktop autologin
+sudo raspi-config nonint do_wifi_country BE
+
+# 4. flash-kiosk helper (bron staat in deze repo: docs/pi/flash-kiosk)
+#    vanaf je Mac:
+#      scp docs/pi/flash-kiosk flashpi@<ip>:/tmp/flash-kiosk
+#    daarna op de Pi:
+sudo install -m 755 /tmp/flash-kiosk /usr/local/bin/flash-kiosk
+```
+
+## Serverkant controleren
+
+Toont een Pi zwart, check dan eerst of de server überhaupt levert — dan weet je
+of het aan de Pi ligt of aan Flash:
+
+```bash
+SLOT=FLASH-PI-03
+curl -s https://flash.cursorpointer.be/api/display/$SLOT            # -> {"cameraId":"...","slot":"..."}
+CAM=$(curl -s https://flash.cursorpointer.be/api/display/$SLOT | sed -n 's/.*"cameraId":"\([^"]*\)".*/\1/p')
+curl -s https://flash.cursorpointer.be/api/cameras/$CAM/annotated/index.m3u8 | head -3
+```
+
+Verwacht: JSON met een `cameraId`, en een playlist die begint met `#EXTM3U`.
+Krijg je dat, dan is de server gezond en zit het probleem op de Pi.
+
+Alle drie de slots in één keer:
+
+```bash
+for S in FLASH-PI-01 FLASH-PI-02 FLASH-PI-03; do
+  J=$(curl -s --max-time 10 https://flash.cursorpointer.be/api/display/$S)
+  C=$(echo "$J" | sed -n 's/.*"cameraId":"\([^"]*\)".*/\1/p')
+  printf '%s %s -> %s\n' "$S" "$C" \
+    "$(curl -s --max-time 10 https://flash.cursorpointer.be/api/cameras/$C/annotated/index.m3u8 | head -1)"
+done
+```
+
+## URL-regels
+
+Gebruik altijd de publieke URL:
+
+- `https://flash.cursorpointer.be/display/<slot>`
+
+Niet het oude interne doel:
+
+- `http://100.71.177.9:8080/display/<slot>` — geeft lege replies en zwart scherm.
+
+## Flash-appkant (ter referentie)
+
+- Kiosk-route: `/display/:slug`
+- Slot → camera via `GET /api/display/:slug`
+- Video die de kiosk laadt: `/api/cameras/:cameraId/annotated/index.m3u8`
