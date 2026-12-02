@@ -6,14 +6,19 @@ import { Spinner } from '../components/ui/Spinner'
 
 type NumberKey = Exclude<keyof FlashSettings, 'flashEnabled' | 'ticketsEnabled'>
 
-const FIELDS: Array<{ key: NumberKey; label: string; unit: string }> = [
-  { key: 'flashSpeed', label: 'Flitssnelheid', unit: '' },
+const MAIN_FIELDS: Array<{ key: NumberKey; label: string; unit: string }> = [
   { key: 'flashLevel', label: 'Helderheid', unit: '' },
+]
+
+const ADVANCED_FIELDS: Array<{ key: NumberKey; label: string; unit: string }> = [
+  { key: 'flashSpeed', label: 'Flitssnelheid', unit: '' },
   { key: 'flashDuration', label: 'Flitsduur', unit: 's' },
   { key: 'cooldown', label: 'Minimum tussen flitsen', unit: 's' },
   { key: 'dedupWindow', label: 'Zelfde auto negeren', unit: 's' },
   { key: 'hlsLatency', label: 'Beeldvertraging', unit: 's' },
 ]
+
+const FIELDS = [...MAIN_FIELDS, ...ADVANCED_FIELDS]
 
 function AckStatus({ ack }: { ack: FlashSettingsState['ack'] }) {
   if (!ack) return <span className="text-stone-500">Wacht op bevestiging van Pi 2…</span>
@@ -40,13 +45,43 @@ export default function Flash() {
       : <div className="flex items-center gap-2 text-stone-400 text-xs uppercase tracking-widest p-8"><Spinner /> Laden…</div>
   }
 
-  const { settings, limits, ack } = data
+  const { settings, limits, defaults, ack } = data
   const value = (key: NumberKey) => edits[key] ?? String(settings[key])
 
   function fields(): FlashSettings {
     const next = { ...settings }
     for (const { key } of FIELDS) next[key] = Number(value(key))
     return next
+  }
+
+  // Fills the form with the defaults; Opslaan sends them. The switches stay as they are.
+  function resetToDefaults() {
+    const next: Partial<Record<keyof FlashSettings, string>> = {}
+    for (const { key } of FIELDS) if (settings[key] !== defaults[key]) next[key] = String(defaults[key])
+    setEdits(next)
+  }
+
+  function row({ key, label, unit }: { key: NumberKey; label: string; unit: string }) {
+    return (
+      <label key={key} className="flex items-center gap-3 text-xs">
+        <span className="flex-1 uppercase tracking-widest">{label}</span>
+        <input
+          type="number"
+          required
+          min={limits[key].min}
+          max={limits[key].max}
+          step={limits[key].integer ? 1 : 'any'}
+          value={value(key)}
+          onChange={(e) => setEdits({ ...edits, [key]: e.target.value })}
+          className="w-24 border-2 border-black px-2 py-1 text-sm tabular-nums"
+        />
+        <span className="w-32 text-stone-400 tabular-nums">
+          standaard {defaults[key]} {unit}
+          <br />
+          {limits[key].min}–{limits[key].max} {unit}
+        </span>
+      </label>
+    )
   }
 
   function submit(e: FormEvent) {
@@ -72,26 +107,24 @@ export default function Flash() {
           </button>
         </label>
         <form onSubmit={submit} className="space-y-3">
-          {FIELDS.map(({ key, label, unit }) => (
-            <label key={key} className="flex items-center gap-3 text-xs">
-              <span className="flex-1 uppercase tracking-widest">{label}</span>
-              <input
-                type="number"
-                required
-                min={limits[key].min}
-                max={limits[key].max}
-                step={limits[key].integer ? 1 : 'any'}
-                value={value(key)}
-                onChange={(e) => setEdits({ ...edits, [key]: e.target.value })}
-                className="w-24 border-2 border-black px-2 py-1 text-sm tabular-nums"
-              />
-              <span className="w-20 text-stone-400 tabular-nums">{limits[key].min}–{limits[key].max} {unit}</span>
-            </label>
-          ))}
+          {MAIN_FIELDS.map(row)}
+          <details className="pt-2">
+            <summary className="cursor-pointer text-xs uppercase tracking-widest text-stone-500 hover:text-black">
+              Geavanceerd
+            </summary>
+            <div className="space-y-3 pt-3">{ADVANCED_FIELDS.map(row)}</div>
+          </details>
           <div className="flex items-center gap-4 pt-2 text-xs">
             <Button type="submit" disabled={save.isPending || Object.keys(edits).length === 0}>
               {save.isPending ? 'Opslaan…' : 'Opslaan'}
             </Button>
+            <button
+              type="button"
+              onClick={resetToDefaults}
+              className="uppercase tracking-widest text-stone-500 underline hover:text-black"
+            >
+              Reset naar standaard
+            </button>
             {save.isError ? <span className="text-danger">✗ Opslaan mislukt</span> : <AckStatus ack={ack} />}
           </div>
         </form>

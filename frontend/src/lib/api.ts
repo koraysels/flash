@@ -306,6 +306,7 @@ export type FlashSettings = {
 export type FlashSettingsState = {
   settings: FlashSettings
   limits: Record<Exclude<keyof FlashSettings, 'flashEnabled' | 'ticketsEnabled'>, { min: number; max: number; integer?: boolean }>
+  defaults: FlashSettings
   ack: { ok: boolean; appliedAt: number } | null
 }
 

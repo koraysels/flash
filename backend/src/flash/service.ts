@@ -5,7 +5,7 @@ import { KEYS, type FlashSettings } from './settings'
 const TOPIC = 'flash/settings'
 const APPLIED_TOPIC = 'flash/settings/applied'
 
-const DEFAULTS: FlashSettings = {
+export const DEFAULTS: FlashSettings = {
   flashSpeed: 230,
   flashLevel: 255,
   flashDuration: 0.5,
