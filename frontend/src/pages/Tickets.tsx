@@ -179,7 +179,16 @@ export default function Tickets({ bare = false }: { bare?: boolean }) {
   }
 
   return (
-    <div className={bare ? 'h-screen bg-[#000]' : 'max-w-3xl'}>
+    <div className={bare ? 'relative h-screen bg-[#000]' : 'max-w-3xl'}>
+      {bare && (
+        // Credits run up the left edge, clear of the roll; hidden where the roll needs the width.
+        <p className="hidden md:block absolute left-4 bottom-16 z-10 [writing-mode:vertical-rl] rotate-180 whitespace-nowrap text-[11px] uppercase tracking-[0.25em] text-stone-500">
+          Art project by{' '}
+          <a href="https://benjaminikoma.be/" target="_blank" rel="noopener" className="text-stone-300 hover:text-white">Benjamin Ikoma</a>
+          {' & '}
+          <a href="https://koraysels.com/" target="_blank" rel="noopener" className="text-stone-300 hover:text-white">Koray Sels</a>
+        </p>
+      )}
       {!bare && <PageHeader eyebrow="Flash · kassabon" title="Tickets" right={
         <span className="text-xs text-stone-500 tabular-nums">{tickets.length} tickets · 80 mm · zelfde bytes als de printer</span>
       } />}
