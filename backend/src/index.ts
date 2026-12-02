@@ -8,6 +8,7 @@ import { initSocketServer } from './socket/server'
 import { CameraWorkerManager, setManager } from './camera-worker'
 import { connectMqtt } from './mqtt/publisher'
 import { startFlashSettings } from './flash/service'
+import { startTicketTiming } from './tickets/store'
 import { startDailyCountPersistence } from './daily-counts'
 import { config } from './config'
 
@@ -27,6 +28,7 @@ if (require.main === module) {
   buildApp().then(async (app) => {
     initSocketServer(app.server)
     startFlashSettings()
+    startTicketTiming()
     connectMqtt()
     const workerManager = new CameraWorkerManager()
     setManager(workerManager)
