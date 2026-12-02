@@ -179,11 +179,11 @@ export default function Tickets({ bare = false }: { bare?: boolean }) {
   }
 
   return (
-    <div className={bare ? 'h-screen bg-black' : 'max-w-3xl'}>
+    <div className={bare ? 'h-screen bg-[#000]' : 'max-w-3xl'}>
       {!bare && <PageHeader eyebrow="Flash · kassabon" title="Tickets" right={
         <span className="text-xs text-stone-500 tabular-nums">{tickets.length} tickets · 80 mm · zelfde bytes als de printer</span>
       } />}
-      <div className={bare ? 'relative flex flex-col h-full bg-black' : 'relative flex flex-col border-2 border-black bg-stone-800'}
+      <div className={bare ? 'relative flex flex-col h-full bg-[#000]' : 'relative flex flex-col border-2 border-black bg-stone-800'}
         style={bare ? undefined : { height: 'calc(100vh - 190px)' }}>
         <div ref={feed} onScroll={onScroll}
           // Bare: a gutter on both sides, so the scrollbar does not push the roll off centre.
