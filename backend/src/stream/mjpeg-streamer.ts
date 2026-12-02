@@ -16,7 +16,7 @@ import { AnnotatedEncoder } from './annotated-encoder'
 import { publishSpeed, publishTicket, HLS_LATENCY_S, type SpeedEvent } from '../mqtt/publisher'
 import { ticketsEnabled } from '../flash/service'
 import { ticketWanted } from '../flash/settings'
-import { streamQuality } from './quality'
+import { cameraFilter, streamQuality } from './quality'
 
 const QUALITY = streamQuality(process.env)
 import { dayTotal } from '../flash/day-total'
@@ -381,6 +381,8 @@ export class MJPEGStreamer extends EventEmitter {
     this.ffmpegProc = ffmpeg(this.streamUrl)
       .inputOptions(inputOpts)
       .outputOptions([
+        // Per-camera picture fixes (FLASH_DEINTERLACE_CAMERAS, FLASH_DEHAZE_CAMERAS).
+        ...((f) => (f ? ['-vf', f] : []))(cameraFilter(this.cameraId, process.env)),
         '-f', 'image2pipe',
         '-vcodec', 'mjpeg',
         '-q:v', String(QUALITY.ingestQv),

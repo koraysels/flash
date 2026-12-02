@@ -42,6 +42,9 @@ services:
       FLASH_ENHANCE_DENOISE: ${FLASH_ENHANCE_DENOISE:-0.5}
       # 1 = per-stage AI timing (decode/enhance/infer) in the log every 50 frames.
       FLASH_AI_TIMING: ${FLASH_AI_TIMING:-}
+      # Per-camera ingest fixes: camera ids (comma) or all.
+      FLASH_DEINTERLACE_CAMERAS: ${FLASH_DEINTERLACE_CAMERAS:-}
+      FLASH_DEHAZE_CAMERAS: ${FLASH_DEHAZE_CAMERAS:-}
       # 1 = detection on every active camera; default only cameras on a Pi screen.
       FLASH_DETECT_ALL: ${FLASH_DETECT_ALL:-0}
       # Pi kiosk hosts (user@ip) — used for the dashboard reachability probe

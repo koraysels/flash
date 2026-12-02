@@ -24,3 +24,20 @@ describe('streamQuality', () => {
     expect(streamQuality({ [key]: value })[field]).toBe(expected)
   })
 })
+
+describe('cameraFilter', () => {
+  it('is null when no filter is switched on for the camera', async () => {
+    const { cameraFilter } = await import('../stream/quality')
+    expect(cameraFilter('a', {})).toBeNull()
+    expect(cameraFilter('a', { FLASH_DEHAZE_CAMERAS: 'b' })).toBeNull()
+  })
+
+  it('deinterlaces first, then dehazes, per listed camera', async () => {
+    const { cameraFilter } = await import('../stream/quality')
+    expect(cameraFilter('z', { FLASH_DEINTERLACE_CAMERAS: 'z' })).toBe('bwdif=mode=send_frame:parity=auto:deint=all')
+    expect(cameraFilter('k', { FLASH_DEHAZE_CAMERAS: 'x, k' })).toBe(
+      'unsharp=lx=13:ly=13:la=1.6,eq=contrast=1.15:saturation=1.25,unsharp=5:5:0.8')
+    expect(cameraFilter('k', { FLASH_DEHAZE_CAMERAS: 'all', FLASH_DEINTERLACE_CAMERAS: 'k' })).toBe(
+      'bwdif=mode=send_frame:parity=auto:deint=all,unsharp=lx=13:ly=13:la=1.6,eq=contrast=1.15:saturation=1.25,unsharp=5:5:0.8')
+  })
+})
