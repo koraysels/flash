@@ -30,6 +30,8 @@ services:
       HLS_LATENCY_S: ${HLS_LATENCY_S:-8}
       # Detection model: traffic_detector (custom, default) | yolov8s | yolov8m
       FLASH_MODEL: ${FLASH_MODEL:-traffic_detector}
+      # 1 = detection on every active camera; default only cameras on a Pi screen.
+      FLASH_DETECT_ALL: ${FLASH_DETECT_ALL:-0}
       # Pi kiosk hosts (user@ip) — used for the dashboard reachability probe
       SSH_PI_01: ${SSH_PI_01:-}
       SSH_PI_02: ${SSH_PI_02:-}

@@ -3,6 +3,7 @@ import { extractStreamUrl } from './stream/extractor'
 import { MJPEGStreamer } from './stream/mjpeg-streamer'
 import { evictCameraFrame } from './socket/server'
 import { DEFAULT_TRACKER_CONFIG, type TrackerConfig } from './ai/tracker'
+import { wantsDetection } from './detect-scope'
 
 // Hard cap — each camera spawns an OS thread (AI worker) and a ffmpeg process.
 // Beyond this number, resource contention (CoreML, network, memory) outweighs benefit.
@@ -51,7 +52,8 @@ export class CameraWorkerManager {
     if (this.syncing) return
     this.syncing = true
     try {
-      const cameras = await db.camera.findMany({ where: { active: true } })
+      const cameras = (await db.camera.findMany({ where: { active: true } }))
+        .filter((c) => wantsDetection(c, process.env))
       const activeIds = new Set(cameras.map((c) => c.id))
 
       // Tear down streamers for cameras that were removed or deactivated
