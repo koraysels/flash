@@ -10,7 +10,7 @@ import { createCanvas, loadImage } from '@napi-rs/canvas'
 export type Box = { x1: number; y1: number; x2: number; y2: number }
 
 /** Padding around the box, as a fraction of its size — context around the car. */
-const PAD_FRACTION = 0.35
+const PAD_FRACTION = 0.45
 /** Crop is downscaled to this width; the ticket prints it at 288 dots. */
 const OUT_WIDTH = 480
 const JPEG_QUALITY = 72

@@ -7,6 +7,7 @@
  */
 import { parentPort, workerData } from 'worker_threads'
 import { createCanvas, loadImage } from '@napi-rs/canvas'
+import { BestShots, type Shot } from './best-shot'
 import { join } from 'path'
 import { Detector } from '../ai/detector'
 import { activeModel, modelPath } from '../ai/models'
@@ -57,8 +58,8 @@ export type WorkerResultMsg = {
   timing: { decodeMs: number; canvasMs: number; inferenceMs: number; trackMs: number; totalMs: number }
   recentTrapMeasurements: TrapMeasurement[]
   annotatedJpeg?: Buffer
-  // The unannotated frame the boxes belong to; only sent along with speed events.
-  rawJpeg?: Buffer
+  // Final ticket photos: the unannotated frame in which the speeder was largest.
+  shots?: Shot[]
   // One entry per track the first time its speed is confident — for MQTT publish.
   speedEvents?: Array<{ trackId: number; speedKmh: number; ts: number; direction: 'AB' | 'BA' | null; vehicleClass: string }>
 }
@@ -98,6 +99,7 @@ let speedCalc: SpeedCalculator | null = null
 // Trap speed calculator — created lazily after first frame when frame dimensions are known
 let trapCalc: TrapSpeedCalculator | null = null
 
+const bestShots = new BestShots()
 let annotatedEnabled = true   // always annotate — encoder is persistent per camera
 let lastErrLog = 0   // throttle repeated corrupt-frame errors
 let actualWidth = 768
@@ -327,6 +329,9 @@ parentPort!.on('message', async (msg: WorkerAnalyseMsg | WorkerResetMsg | Worker
       else speederStrobe.set(id, left - 1)
     }
 
+    const speeding = speedEvents.filter((e) => maxSpeedKmh !== null && e.speedKmh > maxSpeedKmh)
+    const shots = bestShots.update(boxes, msg.jpeg, width, height, msg.frameTime, speeding.map((e) => e.trackId))
+
     let annotatedJpeg: Buffer | undefined
     if (annotatedEnabled) {
       annotatedJpeg = annotateFrame(
@@ -388,7 +393,7 @@ parentPort!.on('message', async (msg: WorkerAnalyseMsg | WorkerResetMsg | Worker
       timing,
       recentTrapMeasurements: trapCalc?.getRecentMeasurements() ?? [],
       annotatedJpeg,
-      rawJpeg: speedEvents.length ? msg.jpeg : undefined,
+      shots,
       speedEvents,
     } satisfies WorkerResultMsg)
   } catch (err) {
