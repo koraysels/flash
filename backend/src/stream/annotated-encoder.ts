@@ -1,6 +1,9 @@
 import { spawn, ChildProcess } from 'child_process'
 import { mkdirSync } from 'fs'
 import { join } from 'path'
+import { streamQuality } from './quality'
+
+const QUALITY = streamQuality(process.env)
 import { resolveFfmpegPath } from './ffmpeg-path'
 
 const IDLE_MS = 15_000
@@ -48,19 +51,22 @@ export class AnnotatedEncoder {
     // Pi-decode-friendly H.264 (no B-frames, High@4.0); smooth default VBR.
     // -no-scenecut/-sc_threshold 0 keeps keyframes ONLY on the GOP boundary so 2s
     // segments align to keyframes (scene-change keyframes break segment alignment).
-    // Bitrate capped ~1.5 Mbps (predictable, light) — good for 480p H.264.
+    // Bitrate from FLASH_KIOSK_BITRATE (default 1200k), capped at 1.25x.
+    const k = QUALITY.kioskBitrateK
+    const rate = ['-b:v', `${k}k`, '-maxrate', `${Math.round(k * 1.25)}k`, '-bufsize', `${Math.round(k * 2.5)}k`]
     const enc = codec === 'nvenc'
       ? ['-c:v', 'h264_nvenc', '-preset', 'p4', '-tune', 'll', '-profile:v', 'high', '-level', '4.0', '-bf', '0', '-no-scenecut', '1',
-         '-rc', 'vbr', '-b:v', '1200k', '-maxrate', '1500k', '-bufsize', '3000k']
+         '-rc', 'vbr', ...rate]
       : ['-c:v', 'libx264', '-preset', 'ultrafast', '-tune', 'zerolatency', '-profile:v', 'high', '-level', '4.0', '-bf', '0', '-sc_threshold', '0',
-         '-maxrate', '1500k', '-bufsize', '3000k']
+         ...rate.slice(2)]
     return [
       // Stamp frames by real ARRIVAL time + force constant-fps real-time output.
       // Without this, image2pipe assumes a fixed input fps while the JS feed timer
       // drifts → the stream timeline runs ahead of wall-clock → the player races
       // the live edge and stutters. This pins output to real time.
       '-f', 'image2pipe', '-use_wallclock_as_timestamps', '1', '-i', 'pipe:0',
-      '-vf', 'scale=-2:480',   // kiosk screens are 800x480 — 480p is plenty
+      // Kiosk panels are 1024x600; FLASH_KIOSK_HEIGHT (default 480) sets the stream height.
+      '-vf', `scale=-2:${QUALITY.kioskHeight}`,
       ...enc, '-r', String(OUT_FPS), '-fps_mode', 'cfr', '-pix_fmt', 'yuv420p', '-g', String(OUT_FPS * 2),
       '-f', 'hls', '-hls_time', '2', '-hls_list_size', '6',
       '-hls_flags', 'delete_segments+append_list+omit_endlist+independent_segments',

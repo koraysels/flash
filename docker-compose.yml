@@ -30,6 +30,10 @@ services:
       HLS_LATENCY_S: ${HLS_LATENCY_S:-8}
       # Detection model: traffic_detector (custom, default) | yolov8s | yolov8m
       FLASH_MODEL: ${FLASH_MODEL:-traffic_detector}
+      # Picture quality (unset = today). See backend/src/stream/quality.ts.
+      FLASH_INGEST_QV: ${FLASH_INGEST_QV:-4}
+      FLASH_KIOSK_HEIGHT: ${FLASH_KIOSK_HEIGHT:-480}
+      FLASH_KIOSK_BITRATE: ${FLASH_KIOSK_BITRATE:-1200k}
       # Pi kiosk hosts (user@ip) — used for the dashboard reachability probe
       SSH_PI_01: ${SSH_PI_01:-}
       SSH_PI_02: ${SSH_PI_02:-}
