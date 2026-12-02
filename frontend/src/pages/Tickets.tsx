@@ -189,10 +189,13 @@ export default function Tickets({ bare = false }: { bare?: boolean }) {
           </div>
         </div>
         {unseen > 0 && (
-          <button onClick={jump}
-            className="absolute left-1/2 -translate-x-1/2 bottom-12 bg-white border-2 border-black px-4 py-1.5 text-xs font-bold uppercase tracking-widest shadow-[3px_3px_0_#000]">
-            ▼ {unseen} {unseen > 1 ? 'nieuwe tickets' : 'nieuw ticket'}
-          </button>
+          // Centring and bounce live on separate elements: both use transform.
+          <div className="absolute left-1/2 -translate-x-1/2 bottom-12">
+            <button onClick={jump}
+              className="animate-bounce bg-white border-2 border-black px-4 py-1.5 text-xs font-bold uppercase tracking-widest shadow-[3px_3px_0_#000]">
+              ▼ {unseen} {unseen > 1 ? 'nieuwe tickets' : 'nieuw ticket'}
+            </button>
+          </div>
         )}
         {/* The printer: paper leaves through the slot along its top edge. */}
         <div className={bare ? 'relative h-9 bg-stone-950' : 'relative h-9 border-t-2 border-black bg-stone-900'}>
