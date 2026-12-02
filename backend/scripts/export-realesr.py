@@ -2,9 +2,10 @@
 
 One file per denoise strength (FLASH_ENHANCE_DENOISE): the model weights are
 blended with the "wdn" (weak denoise) twin the way Real-ESRGAN's
---denoise_strength does. Input [1,3,H,W] RGB 0-1, output [1,3,H,W]: the 4x
-result is averaged back to the source size inside the model, on the GPU, so
-frame coordinates stay the same and no 4x image crosses to the CPU.
+--denoise_strength does. Input and output are RGBA uint8 [1,H,W,4] at the same
+size: the 4x result is averaged back to the source size inside the model, on
+the GPU, so frame coordinates stay the same and no 4x image crosses to the CPU.
+Weights are fp16.
 
     uvx --with torch --with onnx python -I backend/scripts/export-realesr.py OUT_DIR
 """
@@ -42,14 +43,22 @@ class SRVGGNetCompact(nn.Module):
 
 
 class Restore(nn.Module):
-    """4x restoration, then back to the input size (4x4 average), clamped 0-1."""
+    """RGBA uint8 [1,H,W,4] in, RGBA uint8 out at the same size.
+
+    The colour conversion lives in the graph so it runs on the GPU and the
+    worker hands canvas bytes straight in: no per-pixel JavaScript loops, and a
+    quarter of the bytes crossing to the GPU compared with float32 CHW.
+    """
 
     def __init__(self, sr):
         super().__init__()
         self.sr = sr
 
-    def forward(self, x):
-        return torch.clamp(F.avg_pool2d(self.sr(x), 4), 0, 1)
+    def forward(self, rgba):
+        x = rgba[..., :3].permute(0, 3, 1, 2).half() / 255
+        y = torch.clamp(F.avg_pool2d(self.sr(x), 4), 0, 1)
+        rgb = torch.round(y * 255).to(torch.uint8).permute(0, 2, 3, 1)
+        return torch.cat([rgb, rgba[..., 3:]], dim=3)
 
 
 def weights(name: str, cache: Path) -> dict:
@@ -70,12 +79,12 @@ def main(out_dir: str) -> None:
         blended = {k: dn * main_w[k] + (1 - dn) * wdn_w[k] for k in main_w}
         model = SRVGGNetCompact()
         model.load_state_dict(blended, strict=True)
-        model = Restore(model).eval()
-        dummy = torch.rand(1, 3, 64, 64)
-        target = out / f"realesr_general_x4v3_dn{strength}.onnx"
+        model = Restore(model.half()).eval()
+        dummy = torch.randint(0, 256, (1, 64, 64, 4), dtype=torch.uint8)
+        target = out / f"realesr_general_x4v3_dn{strength}_rgba.onnx"
         torch.onnx.export(
-            model, dummy, target, opset_version=17, input_names=["input"], output_names=["output"],
-            dynamic_axes={"input": {2: "height", 3: "width"}, "output": {2: "height", 3: "width"}},
+            model, dummy, target, opset_version=17, input_names=["rgba"], output_names=["rgba_out"],
+            dynamic_axes={"rgba": {1: "height", 2: "width"}, "rgba_out": {1: "height", 2: "width"}},
             dynamo=False,
         )
         print(target, target.stat().st_size)
