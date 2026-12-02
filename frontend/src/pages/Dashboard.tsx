@@ -215,7 +215,7 @@ export default function Dashboard() {
   if (error) return <div className="text-red-600 text-xs uppercase tracking-widest p-8">Camera's laden mislukt</div>
   if (!cameras?.length) return (
     <div className="p-8 text-xs text-stone-500 uppercase tracking-widest">
-      Geen camera's geconfigureerd. <a href="/cameras" className="underline text-black">Voeg er een toe →</a>
+      Geen camera's geconfigureerd. <a href="/admin/cameras" className="underline text-black">Voeg er een toe →</a>
     </div>
   )
 

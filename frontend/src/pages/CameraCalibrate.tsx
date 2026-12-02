@@ -646,7 +646,7 @@ export default function CameraCalibrate() {
           `Snelheden worden onnauwkeurig — kies de slechtste punten opnieuw.`,
         )
       }
-      navigate('/cameras')
+      navigate('/admin/cameras')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Opslaan mislukt')
     } finally {
@@ -685,7 +685,7 @@ export default function CameraCalibrate() {
               >←</a>
               <select
                 value={id}
-                onChange={(e) => { window.location.href = `/cameras/${e.target.value}/calibrate` }}
+                onChange={(e) => { window.location.href = `/admin/cameras/${e.target.value}/calibrate` }}
                 title="Spring naar een andere camera"
                 className="text-xs uppercase tracking-wide border-x-2 border-black px-2 py-1.5 bg-white focus:outline-none max-w-[11rem]"
               >
@@ -698,7 +698,7 @@ export default function CameraCalibrate() {
               >→</a>
             </div>
           )}
-          <button onClick={() => navigate('/cameras')} className="text-xs uppercase tracking-widest border-2 border-black px-3 py-1.5 hover:bg-black hover:text-white transition-colors">
+          <button onClick={() => navigate('/admin/cameras')} className="text-xs uppercase tracking-widest border-2 border-black px-3 py-1.5 hover:bg-black hover:text-white transition-colors">
             ← Terug
           </button>
         </div>
