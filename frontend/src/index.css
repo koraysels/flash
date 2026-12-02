@@ -16,3 +16,18 @@ html, body, #root { height: 100%; }
     font-family: inherit;
   }
 }
+
+/* Fixed colours: the site looks the same in light and dark mode, and the
+   browser must not darken it on its own. */
+:root { color-scheme: only light; }
+
+/* Ticket roll scrollbar: square white thumb on a black bar. */
+.ticket-roll::-webkit-scrollbar { width: 12px; }
+.ticket-roll::-webkit-scrollbar-track { background: #000; }
+.ticket-roll::-webkit-scrollbar-thumb { background: #fff; border-radius: 0; border: 3px solid #000; }
+.ticket-roll::-webkit-scrollbar-thumb:hover { background: #d6d3d1; }
+.ticket-roll::-webkit-scrollbar-corner { background: #000; }
+/* Firefox has no ::-webkit-scrollbar; Chrome would drop it if scrollbar-color were set. */
+@supports (-moz-appearance: none) {
+  .ticket-roll { scrollbar-color: #fff #000; scrollbar-width: auto; }
+}

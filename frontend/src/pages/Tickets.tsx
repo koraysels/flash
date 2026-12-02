@@ -187,7 +187,7 @@ export default function Tickets({ bare = false }: { bare?: boolean }) {
         style={bare ? undefined : { height: 'calc(100vh - 190px)' }}>
         <div ref={feed} onScroll={onScroll}
           // Bare: a gutter on both sides, so the scrollbar does not push the roll off centre.
-          className={bare ? 'flex-1 overflow-y-auto overflow-x-hidden [scrollbar-gutter:stable_both-edges]' : 'flex-1 overflow-y-auto overflow-x-hidden'}>
+          className={bare ? 'ticket-roll flex-1 overflow-y-auto overflow-x-hidden [scrollbar-gutter:stable_both-edges]' : 'ticket-roll flex-1 overflow-y-auto overflow-x-hidden'}>
           {older !== 'done' && tickets.length > 0 && (
             <button onClick={loadOlder} disabled={older === 'loading'}
               className="block mx-auto my-3 text-xs uppercase tracking-widest text-stone-300 hover:text-white">
