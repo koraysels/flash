@@ -3,6 +3,7 @@ import { parseSettings } from '../../src/flash/settings'
 
 const current = {
   flashSpeed: 230, flashLevel: 255, flashDuration: 0.5, cooldown: 1, dedupWindow: 10, hlsLatency: 8,
+  flashEnabled: true,
   ticketsEnabled: false,
 }
 
@@ -14,7 +15,7 @@ describe('parseSettings', () => {
   it.each([
     ['flashSpeed', 231], ['flashSpeed', 100.5], ['flashLevel', 0], ['flashDuration', 0.51],
     ['cooldown', 0.99], ['cooldown', NaN], ['dedupWindow', '10'], ['hlsLatency', undefined],
-    ['ticketsEnabled', 'yes'], ['ticketsEnabled', 1],
+    ['ticketsEnabled', 'yes'], ['ticketsEnabled', 1], ['flashEnabled', 'no'], ['flashEnabled', 0], ['flashEnabled', undefined],
   ])('rejects %s = %s', (key, value) => {
     expect(parseSettings({ ...current, [key]: value })).toEqual({ invalid: key })
   })
@@ -22,6 +23,12 @@ describe('parseSettings', () => {
   it('takes the ticket switch as a boolean, not a truthy value', () => {
     expect(parseSettings({ ...current, ticketsEnabled: true })).toEqual({
       settings: { ...current, ticketsEnabled: true },
+    })
+  })
+
+  it('takes the flash switch as a boolean', () => {
+    expect(parseSettings({ ...current, flashEnabled: false })).toEqual({
+      settings: { ...current, flashEnabled: false },
     })
   })
 

@@ -5,13 +5,14 @@ export type FlashSettings = {
   cooldown: number
   dedupWindow: number
   hlsLatency: number
+  flashEnabled: boolean
   ticketsEnabled: boolean
 }
 
 export type Limit = { min: number; max: number; integer?: boolean }
 
 /** Everything except the on/off switches, which have no range to check. */
-export type NumericKey = Exclude<keyof FlashSettings, 'ticketsEnabled'>
+export type NumericKey = Exclude<keyof FlashSettings, 'flashEnabled' | 'ticketsEnabled'>
 
 // Photosensitivity guard (< 3 flashes/s). The Pi enforces the same limits
 // independently (flash_settings.py); raise them only after measuring the lamp.
@@ -25,7 +26,7 @@ export const LIMITS: Record<NumericKey, Limit> = {
 }
 
 export const NUMERIC_KEYS = Object.keys(LIMITS) as NumericKey[]
-export const TOGGLE_KEYS = ['ticketsEnabled'] as const
+export const TOGGLE_KEYS = ['flashEnabled', 'ticketsEnabled'] as const
 export const KEYS = [...NUMERIC_KEYS, ...TOGGLE_KEYS] as Array<keyof FlashSettings>
 
 /** Same rule as the strobe (speed > limit), so every flash gets its ticket. */
