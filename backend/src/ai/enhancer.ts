@@ -28,8 +28,10 @@ export class Enhancer {
   /** null when the model cannot load: the worker then runs on the raw frame. */
   static async load(path: string): Promise<Enhancer | null> {
     try {
+      // CUDA only: on CPU this model takes seconds per frame, which would stall
+      // the worker. A broken GPU must switch enhancement off, not slow it down.
       const session = await ort.InferenceSession.create(path, {
-        executionProviders: [{ name: 'cuda', deviceId: 0 }, 'cpu'],
+        executionProviders: [{ name: 'cuda', deviceId: 0 }],
         graphOptimizationLevel: 'all',
       })
       return new Enhancer(session)

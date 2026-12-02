@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 vi.mock('onnxruntime-node', () => ({
   InferenceSession: { create: vi.fn(async () => { throw new Error('no such file') }) },
 }))
+import * as ort from 'onnxruntime-node'
 import { enhanceEnabledFor, enhancerFile, Enhancer } from '../ai/enhancer'
 
 describe('enhanceEnabledFor', () => {
@@ -40,5 +41,13 @@ describe('Enhancer.load', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     await expect(Enhancer.load('/nonexistent.onnx')).resolves.toBeNull()
     expect(warn).toHaveBeenCalled()
+  })
+
+  it('asks for CUDA only, so a broken GPU disables it instead of running seconds per frame on CPU', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await Enhancer.load('/x.onnx')
+    const opts = (ort.InferenceSession.create as unknown as { mock: { calls: unknown[][] } }).mock.calls.at(-1)![1] as { executionProviders: unknown[] }
+    expect(opts.executionProviders).not.toContain('cpu')
+    expect(opts.executionProviders).toEqual([{ name: 'cuda', deviceId: 0 }])
   })
 })
