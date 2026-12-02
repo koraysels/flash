@@ -54,6 +54,7 @@ CMD ["sh", "-c", "\
   case \"$M\" in \
     yolov8s) U=\"https://github.com/ultralytics/assets/releases/download/v8.4.0/yolov8s.onnx\"; F=yolov8s.onnx;; \
     yolov8s_native) U=\"https://github.com/koraysels/flash/releases/download/v0.2.0-models/yolov8s_native.onnx\"; F=yolov8s_native.onnx;; \
+    yolov8m_native) U=\"https://github.com/koraysels/flash/releases/download/v0.2.0-models/yolov8m_native.onnx\"; F=yolov8m_native.onnx;; \
     yolov8m) U=\"https://github.com/ultralytics/assets/releases/download/v8.4.0/yolov8m.onnx\"; F=yolov8m.onnx;; \
     *) U=\"https://github.com/koraysels/flash/releases/download/v0.1.0-models/traffic_detector.onnx\"; F=traffic_detector.onnx;; \
   esac; \

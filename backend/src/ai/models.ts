@@ -39,6 +39,16 @@ const REGISTRY: Record<string, ModelProfile> = {
     url: 'https://github.com/koraysels/flash/releases/download/v0.2.0-models/yolov8s_native.onnx',
     dynamic: true,
   },
+  // Bigger model, dynamic input: on a fogged Kleine Bareel frame it found 24
+  // cars (15 confident) where yolov8s_native found 14 (6); same by day.
+  yolov8m_native: {
+    name: 'yolov8m_native',
+    file: 'yolov8m_native.onnx',
+    numClasses: 80,
+    classMap: { 2: 'car', 7: 'truck' },
+    url: 'https://github.com/koraysels/flash/releases/download/v0.2.0-models/yolov8m_native.onnx',
+    dynamic: true,
+  },
   yolov8m: {
     name: 'yolov8m',
     file: 'yolov8m.onnx',
