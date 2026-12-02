@@ -1,7 +1,8 @@
 """Auto-label collected camera frames for fine-tuning the Flash detector.
 
-Day: YOLO11x at 1.5x input finds most cars. Night (infrared, grey): COCO
-models find almost nothing, so OWLv2 ("a car", "a truck") supplies the boxes.
+Day: YOLO11x and RT-DETR-x (both at 1.5x input) find most cars; their boxes
+are merged. Night (infrared, grey): COCO models find almost nothing, so OWLv2
+large ("a car", "a truck") supplies the boxes.
 Both run on every frame and are merged; OWLv2 junk (boxes around whole queues,
 columns of lights) is filtered by size, shape and containment.
 
@@ -20,7 +21,7 @@ import numpy as np
 import torch
 from PIL import Image
 from transformers import Owlv2ForObjectDetection, Owlv2Processor
-from ultralytics import YOLO
+from ultralytics import RTDETR, YOLO
 
 COCO_TO_OURS = {2: 0, 5: 1, 7: 1}          # car -> car, bus/truck -> truck
 YOLO_CONF = 0.40
@@ -41,7 +42,10 @@ def iou(a, b):
 
 
 def contains(outer, inner):
-    return outer[0] <= inner[0] + 2 and outer[1] <= inner[1] + 2 and outer[2] >= inner[2] - 2 and outer[3] >= inner[3] - 2
+    """True when most (60%+) of inner lies inside outer."""
+    ix = max(0.0, min(outer[2], inner[2]) - max(outer[0], inner[0]))
+    iy = max(0.0, min(outer[3], inner[3]) - max(outer[1], inner[1]))
+    return ix * iy >= 0.6 * (inner[2] - inner[0]) * (inner[3] - inner[1])
 
 
 def is_night(img):
@@ -66,25 +70,29 @@ def nms(boxes):
         if all(iou(b, k) < NMS_IOU for k in kept):
             kept.append(b)
     # Drop any box that swallows 2+ others (a queue or a pair, not a vehicle).
-    return [b for b in kept if sum(contains(b, o) for o in kept if o is not b) < 2]
+    def area(b):
+        return (b[2] - b[0]) * (b[3] - b[1])
+    return [b for b in kept if sum(contains(b, o) for o in kept if o is not b and area(o) < area(b)) < 2]
 
 
 class Labeler:
     def __init__(self, device):
         self.device = device
-        self.yolo = YOLO("yolo11x.pt")
-        self.proc = Owlv2Processor.from_pretrained("google/owlv2-base-patch16-ensemble")
-        self.owl = Owlv2ForObjectDetection.from_pretrained("google/owlv2-base-patch16-ensemble").to(device).eval()
+        self.day_models = [YOLO("yolo11x.pt"), RTDETR("rtdetr-x.pt")]
+        owl = os.environ.get("OWL_MODEL", "google/owlv2-large-patch14-ensemble")
+        self.proc = Owlv2Processor.from_pretrained(owl)
+        self.owl = Owlv2ForObjectDetection.from_pretrained(owl).to(device).eval()
 
     def label(self, img):
         w, h = img.size
         boxes = []
         night = is_night(img)
         if not night:
-            r = self.yolo.predict(img, imgsz=int(max(w, h) * 1.5) // 32 * 32, conf=YOLO_CONF,
+            for model in self.day_models:
+                r = model.predict(img, imgsz=int(max(w, h) * 1.5) // 32 * 32, conf=YOLO_CONF,
                                   classes=list(COCO_TO_OURS), device=self.device, verbose=False)[0]
-            for (x1, y1, x2, y2), s, c in zip(r.boxes.xyxy.tolist(), r.boxes.conf.tolist(), r.boxes.cls.tolist()):
-                boxes.append((x1, y1, x2, y2, s, COCO_TO_OURS[int(c)], "yolo"))
+                for (x1, y1, x2, y2), s, c in zip(r.boxes.xyxy.tolist(), r.boxes.conf.tolist(), r.boxes.cls.tolist()):
+                    boxes.append((x1, y1, x2, y2, s, COCO_TO_OURS[int(c)], "yolo"))
         inp = self.proc(text=[["a car", "a truck"]], images=img, return_tensors="pt").to(self.device)
         with torch.no_grad():
             out = self.owl(**inp)
@@ -136,10 +144,12 @@ def main():
         n_val = max(1, int(len(files) * 0.15))
         for i, path in enumerate(files):
             split = "val" if i >= len(files) - n_val else "train"
+            stem = f"{cam}_{path.parent.name}_{path.stem}"
+            if (out / "labels" / split / f"{stem}.txt").exists():
+                continue                    # labelled in an earlier run
             img = Image.open(path).convert("RGB")
             boxes, night = lab.label(img)
             w, h = img.size
-            stem = f"{cam}_{path.parent.name}_{path.stem}"
             shutil.copy(path, out / "images" / split / f"{stem}.jpg")
             with open(out / "labels" / split / f"{stem}.txt", "w") as f:
                 for x1, y1, x2, y2, _s, c, _src in boxes:
