@@ -17,6 +17,7 @@ import { SpeedCalculator } from '../analysis/speed'
 import { TrapSpeedCalculator, type TrapMeasurement } from '../analysis/trap-speed'
 import { applyHomography, scaleHomography } from '../analysis/homography'
 import { annotateFrame } from '../ai/annotator'
+import { letterboxSize, nativeInput } from '../ai/letterbox'
 
 // ---- types shared with main thread -----------------------------------------------
 
@@ -67,6 +68,7 @@ export type WorkerResultMsg = {
 // ----------------------------------------------------------------------------------
 
 const MODEL = activeModel()
+const NATIVE = nativeInput(process.env, MODEL)
 
 const { cameraId, lineA, lineB, lineAPoints, lineBPoints, maxSpeedKmh, homographyMatrix, calibrationWidth, calibrationHeight, trapSpeedEnabled, trackingConfig: rawTrackingConfig, directionZones } = workerData as WorkerInitData
 
@@ -167,7 +169,10 @@ function lineYAtX(pts: number[], nx: number, fallback: number): number {
 }
 
 detector.init()
-  .then(() => parentPort!.postMessage({ type: 'ready' }))
+  .then(() => {
+    if (NATIVE) console.log(`[ai:${cameraId}] YOLO at source resolution (${MODEL.name})`)
+    parentPort!.postMessage({ type: 'ready' })
+  })
   .catch((err) => parentPort!.postMessage({ type: 'error', error: String(err) }))
 
 parentPort!.on('message', async (msg: WorkerAnalyseMsg | WorkerResetMsg | WorkerSetAnnotatedMsg) => {
@@ -207,21 +212,17 @@ parentPort!.on('message', async (msg: WorkerAnalyseMsg | WorkerResetMsg | Worker
 
     if (trapSpeedEnabled && trapCalc === null) initTrapCalc()
 
-    // Letterbox to 640×640 for ONNX input
-    const scale = Math.min(640 / width, 640 / height)
-    const scaledW = Math.round(width * scale)
-    const scaledH = Math.round(height * scale)
-    const padX = Math.round((640 - scaledW) / 2)
-    const padY = Math.round((640 - scaledH) / 2)
-    const canvas640 = createCanvas(640, 640)
-    const ctx640 = canvas640.getContext('2d')
-    ctx640.fillStyle = '#727272'  // 114,114,114 — YOLO letterbox fill used in training
-    ctx640.fillRect(0, 0, 640, 640)
-    ctx640.drawImage(img, padX, padY, scaledW, scaledH)
-    const rgba640 = ctx640.getImageData(0, 0, 640, 640).data
+    // Letterbox for ONNX input: 640x640, or the frame itself when native.
+    const { inW, inH, scale, padX, padY, drawW, drawH } = letterboxSize(width, height, NATIVE)
+    const canvasIn = createCanvas(inW, inH)
+    const ctxIn = canvasIn.getContext('2d')
+    ctxIn.fillStyle = '#727272'  // 114,114,114 — YOLO letterbox fill used in training
+    ctxIn.fillRect(0, 0, inW, inH)
+    ctxIn.drawImage(img, padX, padY, drawW, drawH)
+    const rgbaIn = ctxIn.getImageData(0, 0, inW, inH).data
     const t2 = performance.now()
 
-    const rawDetections = await detector.detect(rgba640, padX, padY, scale, width, height)
+    const rawDetections = await detector.detect(rgbaIn, padX, padY, scale, width, height, inW, inH)
     // Zone road mask: keep only detections whose ground-contact point (bottom-centre)
     // is inside a direction zone — drops off-road clutter (billboards, opposite
     // carriageway, parked) before tracking. No zones → keep all.
