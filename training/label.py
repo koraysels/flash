@@ -30,7 +30,10 @@ YOLO_CONF = 0.40
 # needs more confidence than "car".
 OWL_DAY = {0: 0.30, 1: 0.45}
 OWL_NIGHT = {0: 0.12, 1: 0.30}
-MAX_AREA = {False: 0.08, True: 0.03}        # of the frame (day, night): bigger is a group box
+# Largest box, as a share of the frame (day, night). By day a truck close to the
+# camera is big, so only the night cap (where OWLv2 draws group boxes) is tight;
+# 8% by day dropped tankers and trucks in the human review (2026-12-02).
+MAX_AREA = {False: 0.25, True: 0.03}
 NMS_IOU = 0.5
 
 
