@@ -15,6 +15,8 @@ services:
       PORT: ${PORT:-3001}
       NODE_ENV: ${NODE_ENV:-production}
       FLASH_PIN: ${FLASH_PIN}
+      # Dashboard password; when set it replaces FLASH_PIN.
+      FLASH_PASSWORD: ${FLASH_PASSWORD:-}
       JWT_SECRET: ${JWT_SECRET}
       # MQTT speed-event publisher (broker = flash-mqtt on the tailnet)
       MQTT_HOST: ${MQTT_HOST:-100.71.177.9}

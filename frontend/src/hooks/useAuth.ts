@@ -25,8 +25,9 @@ export function useAuth() {
     const res = await fetch('/api/auth', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pin }),
+      body: JSON.stringify({ password: pin }),
     })
+    if (res.status === 429) throw new Error('Too many attempts')
     if (!res.ok) throw new Error('Invalid PIN')
     const { token: newToken } = await res.json() as { token: string }
     localStorage.setItem(TOKEN_KEY, newToken)

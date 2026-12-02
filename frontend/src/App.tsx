@@ -9,6 +9,19 @@ import PiDisplay from './pages/PiDisplay'
 import CameraDisplay from './pages/CameraDisplay'
 import PinGate from './components/PinGate'
 
+function PublicTickets() {
+  return (
+    <div className="min-h-screen bg-white text-black">
+      <nav className="border-b-2 border-black px-6 py-3 flex items-center gap-8">
+        <span className="font-bold text-sm tracking-widest uppercase">FLASH</span>
+      </nav>
+      <main className="p-6">
+        <Tickets />
+      </main>
+    </div>
+  )
+}
+
 function Layout() {
   return (
     <div className="min-h-screen bg-white text-black">
@@ -82,11 +95,12 @@ export default function App() {
           <Route path="/cameras" element={<Cameras />} />
           <Route path="/history" element={<History />} />
           <Route path="/flash" element={<Flash />} />
-          <Route path="/tickets" element={<Tickets />} />
           <Route path="/cameras/:id/calibrate" element={<CameraCalibrate />} />
         </Route>
         <Route path="/camera/:cameraId" element={<CameraDisplay />} />
         <Route path="/display/:slug" element={<PiDisplay />} />
+        {/* Public: anyone with the link can watch the tickets come out. */}
+        <Route path="/tickets" element={<PublicTickets />} />
       </Routes>
     </BrowserRouter>
   )
