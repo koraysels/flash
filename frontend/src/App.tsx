@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route, NavLink, Outlet } from 'react-router-dom'
+import { BrowserRouter, Routes, Route, NavLink, Outlet, Link, Navigate } from 'react-router-dom'
 import Dashboard from './pages/Dashboard'
 import Cameras from './pages/Cameras'
 import History from './pages/History'
@@ -8,12 +8,18 @@ import CameraCalibrate from './pages/CameraCalibrate'
 import PiDisplay from './pages/PiDisplay'
 import CameraDisplay from './pages/CameraDisplay'
 import PinGate from './components/PinGate'
+import { useAuth } from './hooks/useAuth'
 
 function PublicTickets() {
+  const { isAuthenticated } = useAuth()
   return (
     <div className="min-h-screen bg-white text-black">
-      <nav className="border-b-2 border-black px-6 py-3 flex items-center gap-8">
+      <nav className="border-b-2 border-black px-6 py-3 flex items-center justify-between gap-8">
         <span className="font-bold text-sm tracking-widest uppercase">FLASH</span>
+        <Link to={isAuthenticated ? '/' : '/login'}
+          className="text-xs tracking-widest uppercase text-stone-400 hover:text-black px-2 py-1">
+          {isAuthenticated ? 'Overzicht' : 'Inloggen'}
+        </Link>
       </nav>
       <main className="p-6">
         <Tickets />
@@ -90,8 +96,10 @@ export default function App() {
   return (
     <BrowserRouter>
       <Routes>
-        <Route element={<PinGate><Layout /></PinGate>}>
+        {/* Visitors without a login see the tickets; /login asks for the password. */}
+        <Route element={<PinGate guest={<PublicTickets />}><Layout /></PinGate>}>
           <Route path="/" element={<Dashboard />} />
+          <Route path="/login" element={<Navigate to="/" replace />} />
           <Route path="/cameras" element={<Cameras />} />
           <Route path="/history" element={<History />} />
           <Route path="/flash" element={<Flash />} />
