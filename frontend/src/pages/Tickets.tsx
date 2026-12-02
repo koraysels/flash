@@ -13,6 +13,8 @@ const STICK_PX = 40
 const ESTIMATE = 560
 /** How long one ticket takes to come out of the slot. */
 const FEED_MS = 1400
+/** Pause between two tickets printed back to back. */
+const GAP_MS = 250
 
 type Paper = { url: string; height: number }
 
@@ -107,19 +109,36 @@ export default function Tickets({ bare = false }: { bare?: boolean }) {
       setTickets(list.reverse())
       if (list.length < 200) setOlder('done')
     })
-    const onTicket = (t: TicketMeta) => {
-      // Print before it appears, so the paper comes out at its real length.
-      print(t).finally(() => {
+    // One printer, one ticket at a time: flashes that arrive together come out
+    // one after the other, each waiting for the previous one to leave the slot.
+    const waiting: TicketMeta[] = []
+    let feeding = false
+    let alive = true
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+    const drain = async () => {
+      if (feeding) return
+      feeding = true
+      while (alive && waiting.length) {
+        const t = waiting.shift()!
+        // Print before it appears, so the paper comes out at its real length.
+        await print(t).catch(() => undefined)
+        if (!alive) break
         fresh.current.add(t.id)
         setTimeout(() => fresh.current.delete(t.id), FEED_MS + 200)
         setBusy(true)
-        setTimeout(() => setBusy(false), FEED_MS)
         setTickets((list) => (list.some((x) => x.id === t.id) ? list : [...list, t]))
         if (!following.current) setUnseen((n) => n + 1)
-      })
+        await sleep(FEED_MS + GAP_MS)
+        setBusy(false)
+      }
+      feeding = false
+    }
+    const onTicket = (t: TicketMeta) => {
+      waiting.push(t)
+      void drain()
     }
     socket.on('ticket', onTicket)
-    return () => { socket.off('ticket', onTicket) }
+    return () => { alive = false; socket.off('ticket', onTicket) }
   }, [])
 
   // While paper feeds, keep its newest edge at the slot.
