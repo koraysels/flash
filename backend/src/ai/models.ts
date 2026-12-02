@@ -12,6 +12,8 @@ export type ModelProfile = {
   numClasses: number
   classMap: Record<number, string>
   url: string
+  /** Exported with a dynamic input size: can run at the camera's own resolution. */
+  dynamic?: boolean
 }
 
 const REGISTRY: Record<string, ModelProfile> = {
@@ -28,6 +30,14 @@ const REGISTRY: Record<string, ModelProfile> = {
     numClasses: 80,
     classMap: { 2: 'car', 7: 'truck' }, // COCO: car=2, truck=7 (bus/motorcycle excluded on purpose)
     url: 'https://github.com/ultralytics/assets/releases/download/v8.4.0/yolov8s.onnx',
+  },
+  yolov8s_native: {
+    name: 'yolov8s_native',
+    file: 'yolov8s_native.onnx',
+    numClasses: 80,
+    classMap: { 2: 'car', 7: 'truck' },
+    url: 'https://github.com/koraysels/flash/releases/download/v0.2.0-models/yolov8s_native.onnx',
+    dynamic: true,
   },
   yolov8m: {
     name: 'yolov8m',

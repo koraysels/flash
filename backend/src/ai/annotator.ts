@@ -43,7 +43,7 @@ const CLASS_COLORS: Record<string, string> = {
 }
 
 export function annotateFrame(
-  img: Image,
+  img: Image | Canvas,
   vehicles: TrackedVehicle[],
   lineAFraction: number,
   lineBFraction: number,

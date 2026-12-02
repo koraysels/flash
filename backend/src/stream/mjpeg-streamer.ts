@@ -16,6 +16,9 @@ import { AnnotatedEncoder } from './annotated-encoder'
 import { publishSpeed, publishTicket, HLS_LATENCY_S, type SpeedEvent } from '../mqtt/publisher'
 import { ticketsEnabled } from '../flash/service'
 import { ticketWanted } from '../flash/settings'
+import { streamQuality } from './quality'
+
+const QUALITY = streamQuality(process.env)
 import { dayTotal } from '../flash/day-total'
 
 
@@ -380,7 +383,7 @@ export class MJPEGStreamer extends EventEmitter {
       .outputOptions([
         '-f', 'image2pipe',
         '-vcodec', 'mjpeg',
-        '-q:v', '4',
+        '-q:v', String(QUALITY.ingestQv),
       ])
       .output(pass as unknown as string)
       .on('start', () => {

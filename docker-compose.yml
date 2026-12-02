@@ -30,6 +30,16 @@ services:
       HLS_LATENCY_S: ${HLS_LATENCY_S:-8}
       # Detection model: traffic_detector (custom, default) | yolov8s | yolov8m
       FLASH_MODEL: ${FLASH_MODEL:-traffic_detector}
+      # Picture quality (unset = today). See backend/src/stream/quality.ts.
+      FLASH_INGEST_QV: ${FLASH_INGEST_QV:-4}
+      FLASH_KIOSK_HEIGHT: ${FLASH_KIOSK_HEIGHT:-480}
+      FLASH_KIOSK_BITRATE: ${FLASH_KIOSK_BITRATE:-1200k}
+      # 1 = YOLO at source resolution; needs a dynamic model (FLASH_MODEL=yolov8s_native).
+      FLASH_YOLO_NATIVE: ${FLASH_YOLO_NATIVE:-0}
+      # AI restoration before YOLO: on/off, camera ids or "all", denoise 0-1.
+      FLASH_ENHANCE: ${FLASH_ENHANCE:-off}
+      FLASH_ENHANCE_CAMERAS: ${FLASH_ENHANCE_CAMERAS:-}
+      FLASH_ENHANCE_DENOISE: ${FLASH_ENHANCE_DENOISE:-0.5}
       # 1 = detection on every active camera; default only cameras on a Pi screen.
       FLASH_DETECT_ALL: ${FLASH_DETECT_ALL:-0}
       # Pi kiosk hosts (user@ip) — used for the dashboard reachability probe
