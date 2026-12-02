@@ -1,12 +1,8 @@
 import { useState, useRef, useEffect } from 'react'
-import { useLocation } from 'react-router-dom'
 import { useAuth } from '../hooks/useAuth'
 
-/** Shows `children` once logged in. Before that, `guest` (if given), or the
- *  password form on /login. */
-export default function PinGate({ children, guest }: { children: React.ReactNode; guest?: React.ReactNode }) {
+export default function PinGate({ children }: { children: React.ReactNode }) {
   const { isAuthenticated, login } = useAuth()
-  const onLogin = useLocation().pathname === '/login'
   const [pin, setPin] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
@@ -17,7 +13,6 @@ export default function PinGate({ children, guest }: { children: React.ReactNode
   }, [isAuthenticated])
 
   if (isAuthenticated) return <>{children}</>
-  if (guest && !onLogin) return <>{guest}</>
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()

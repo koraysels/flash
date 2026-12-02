@@ -71,7 +71,8 @@ function TicketPaper({ t, fresh, scale }: { t: TicketMeta; fresh: boolean; scale
   )
 }
 
-export default function Tickets() {
+/** `bare`: the public page — the roll fills the whole black screen, no header or frame. */
+export default function Tickets({ bare = false }: { bare?: boolean }) {
   const [tickets, setTickets] = useState<TicketMeta[]>([])
   const [unseen, setUnseen] = useState(0)
   const [busy, setBusy] = useState(false)
@@ -159,12 +160,15 @@ export default function Tickets() {
   }
 
   return (
-    <div className="max-w-3xl">
-      <PageHeader eyebrow="Flash · kassabon" title="Tickets" right={
+    <div className={bare ? 'h-screen bg-black' : 'max-w-3xl'}>
+      {!bare && <PageHeader eyebrow="Flash · kassabon" title="Tickets" right={
         <span className="text-xs text-stone-500 tabular-nums">{tickets.length} tickets · 80 mm · zelfde bytes als de printer</span>
-      } />
-      <div className="relative flex flex-col border-2 border-black bg-stone-800" style={{ height: 'calc(100vh - 190px)' }}>
-        <div ref={feed} onScroll={onScroll} className="flex-1 overflow-y-auto overflow-x-hidden">
+      } />}
+      <div className={bare ? 'relative flex flex-col h-full bg-black' : 'relative flex flex-col border-2 border-black bg-stone-800'}
+        style={bare ? undefined : { height: 'calc(100vh - 190px)' }}>
+        <div ref={feed} onScroll={onScroll}
+          // Bare: a gutter on both sides, so the scrollbar does not push the roll off centre.
+          className={bare ? 'flex-1 overflow-y-auto overflow-x-hidden [scrollbar-gutter:stable_both-edges]' : 'flex-1 overflow-y-auto overflow-x-hidden'}>
           {older !== 'done' && tickets.length > 0 && (
             <button onClick={loadOlder} disabled={older === 'loading'}
               className="block mx-auto my-3 text-xs uppercase tracking-widest text-stone-300 hover:text-white">
@@ -191,7 +195,7 @@ export default function Tickets() {
           </button>
         )}
         {/* The printer: paper leaves through the slot along its top edge. */}
-        <div className="relative h-9 border-t-2 border-black bg-stone-900">
+        <div className={bare ? 'relative h-9 bg-stone-950' : 'relative h-9 border-t-2 border-black bg-stone-900'}>
           <div className="absolute left-1/2 -translate-x-1/2 top-0 h-1.5 bg-black rounded-b"
             style={{ width: PAPER_DOTS * scale + 16 }} />
           <span className={`absolute right-3 top-3.5 h-2 w-2 rounded-full bg-green-500 transition-opacity ${busy ? 'opacity-100 shadow-[0_0_6px_#22c55e]' : 'opacity-25'}`} />

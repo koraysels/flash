@@ -201,7 +201,7 @@ export default function Cameras() {
                     Live ↗
                   </a>
                   <Link
-                    to={`/cameras/${cam.id}/calibrate`}
+                    to={`/admin/cameras/${cam.id}/calibrate`}
                     className="text-xs uppercase tracking-widest border border-black px-2 py-1 hover:bg-black hover:text-white transition-colors"
                   >
                     Kalibreren
