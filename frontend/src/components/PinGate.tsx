@@ -21,8 +21,8 @@ export default function PinGate({ children }: { children: React.ReactNode }) {
     setError(null)
     try {
       await login(pin)
-    } catch {
-      setError('Incorrect PIN')
+    } catch (err) {
+      setError(err instanceof Error && err.message === 'Too many attempts' ? 'Te veel pogingen, wacht een minuut' : 'Fout wachtwoord')
       setPin('')
       inputRef.current?.focus()
     } finally {
@@ -36,15 +36,14 @@ export default function PinGate({ children }: { children: React.ReactNode }) {
         <p className="text-xs font-bold tracking-widest uppercase mb-6">FLASH</p>
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label className="block text-xs uppercase tracking-widest text-stone-500 mb-1">PIN</label>
+            <label className="block text-xs uppercase tracking-widest text-stone-500 mb-1">Wachtwoord</label>
             <input
               ref={inputRef}
               type="password"
               value={pin}
               onChange={(e) => setPin(e.target.value)}
               className="w-full border-2 border-black px-3 py-2 text-sm focus:outline-none bg-white"
-              placeholder="••••"
-              inputMode="numeric"
+              autoComplete="current-password"
             />
           </div>
           {error && <p className="text-xs text-red-600 uppercase">{error}</p>}
