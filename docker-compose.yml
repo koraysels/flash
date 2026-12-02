@@ -40,6 +40,8 @@ services:
       FLASH_ENHANCE: ${FLASH_ENHANCE:-off}
       FLASH_ENHANCE_CAMERAS: ${FLASH_ENHANCE_CAMERAS:-}
       FLASH_ENHANCE_DENOISE: ${FLASH_ENHANCE_DENOISE:-0.5}
+      # 1 = detection on every active camera; default only cameras on a Pi screen.
+      FLASH_DETECT_ALL: ${FLASH_DETECT_ALL:-0}
       # Pi kiosk hosts (user@ip) — used for the dashboard reachability probe
       SSH_PI_01: ${SSH_PI_01:-}
       SSH_PI_02: ${SSH_PI_02:-}

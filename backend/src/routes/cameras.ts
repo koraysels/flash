@@ -364,12 +364,19 @@ export async function cameraRoutes(app: FastifyInstance) {
         slot = String(slot).toUpperCase()
         if (!DISPLAY_SLOTS.includes(slot)) { reply.code(400).send({ error: 'Invalid slot' }); return }
       }
-      await db.$transaction(async (tx) => {
+      const freed = await db.$transaction(async (tx) => {
+        const prev = slot !== null
+          ? await tx.camera.findMany({ where: { displaySlot: slot, NOT: { id } }, select: { id: true } })
+          : []
         if (slot !== null) {
           await tx.camera.updateMany({ where: { displaySlot: slot, NOT: { id } }, data: { displaySlot: null } })
         }
         await tx.camera.update({ where: { id }, data: { displaySlot: slot } })
+        return prev.map((c) => c.id)
       })
+      // Detection follows the slots: start this camera now (it carries the slot
+      // into its MQTT events), stop the one that lost the slot.
+      for (const cameraId of [id, ...freed]) getManager()?.restartCamera(cameraId)
       return reply.send({ ok: true, slot })
     })
 
