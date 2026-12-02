@@ -1,0 +1,151 @@
+#!/usr/bin/env bash
+# flash-kiosk - beheer de Chromium kiosk op een Flash Pi vanaf de CLI.
+#
+#   flash-kiosk status     status van kiosk, chromium, netwerk en feed
+#   flash-kiosk restart    herstart alleen Chromium (watchdog pikt het op)
+#   flash-kiosk reload     herlaad de pagina (F5 in de kiosk)
+#   flash-kiosk hard       stop kiosk.sh + Chromium, start kiosk.sh opnieuw
+#   flash-kiosk wipe       wis het Chromium-profiel (cache/sessie) en herstart
+#   flash-kiosk stop       stop kiosk.sh + Chromium (blijft uit tot 'start')
+#   flash-kiosk start      start kiosk.sh in de grafische sessie
+#   flash-kiosk session    herstart de hele desktopsessie (lightdm)
+#   flash-kiosk shot [pad] screenshot van het scherm (default /tmp/kiosk.png)
+#   flash-kiosk url        toon de URL waar de kiosk op staat
+#   flash-kiosk logs       laatste kiosk/chromium-logregels
+set -uo pipefail
+
+KIOSK_SH="${KIOSK_SH:-$HOME/FLASH/flash-kiosk/deploy/kiosk.sh}"
+CHROME_PROFILE="${CHROME_PROFILE:-$HOME/.config/chromium}"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-0}"
+
+kiosk_pids()   { pgrep -f "bash .*kiosk\.sh|/kiosk\.sh" 2>/dev/null; }
+chrome_pids()  { pgrep -f "chromium.*--kiosk" 2>/dev/null; }
+loader_pids()  { pgrep -f "http\.server .*8099" 2>/dev/null; }
+
+wait_gone() { # $1=pid-func $2=seconds
+  local i=0
+  while [ $i -lt "${2:-10}" ]; do
+    [ -z "$($1)" ] && return 0
+    sleep 1; i=$((i+1))
+  done
+  return 1
+}
+
+cmd_status() {
+  echo "host        : $(hostname)"
+  echo "kiosk.sh    : $(kiosk_pids | tr '\n' ' ' | sed 's/ $//' || true)"
+  echo "chromium    : $(chrome_pids | tr '\n' ' ' | sed 's/ $//' || true)"
+  echo "loader :8099: $(loader_pids | tr '\n' ' ' | sed 's/ $//' || true)"
+  echo "url         : $(cmd_url)"
+  echo -n "feed        : "
+  local u; u="$(cmd_url)"
+  if [ -n "$u" ]; then
+    curl -s -o /dev/null -w '%{http_code}\n' --max-time 8 "$u" || echo "unreachable"
+  else
+    echo "unknown"
+  fi
+  echo "net         : $(nmcli -t -f NAME,DEVICE,STATE con show --active 2>/dev/null | tr '\n' ' ')"
+  echo "uptime      : $(uptime -p)"
+}
+
+cmd_url() {
+  # Chromium schrijft zijn argv terug als één spatie-gescheiden string, dus
+  # NUL-splitsen levert één regel op. Daarom grep -o op de hele string.
+  local pid raw args
+  pid="$(chrome_pids | head -1)"
+  [ -n "$pid" ] || { echo ""; return 0; }
+  raw="$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)"
+  args="$(printf '%s' "$raw" | grep -o -- '--app=[^ ]*' | head -1 || true)"
+  args="${args#--app=}"
+  # loader.html?url=<encoded> -> decode het echte doel
+  case "$args" in
+    *loader.html?url=*)
+      python3 -c 'import sys,urllib.parse;print(urllib.parse.unquote(sys.argv[1].split("url=",1)[1]))' "$args" 2>/dev/null || echo "$args"
+      ;;
+    *) echo "$args" ;;
+  esac
+}
+
+cmd_restart() {              # watchdog in kiosk.sh start Chromium binnen 2s
+  echo "kill chromium (watchdog herstart)..."
+  pkill -f "chromium.*--kiosk" 2>/dev/null
+  sleep 4
+  cmd_status
+}
+
+cmd_reload() {               # F5 naar het actieve venster
+  if command -v wtype >/dev/null; then
+    wtype -k F5 && echo "F5 gestuurd"
+  elif command -v ydotool >/dev/null; then
+    ydotool key 63:1 63:0 && echo "F5 gestuurd (ydotool)"
+  else
+    echo "wtype/ydotool ontbreekt; val terug op restart"; cmd_restart
+  fi
+}
+
+cmd_stop() {
+  echo "stop kiosk.sh + chromium..."
+  pkill -f "kiosk\.sh" 2>/dev/null
+  pkill -f "chromium.*--kiosk" 2>/dev/null
+  pkill -f "http\.server .*8099" 2>/dev/null
+  wait_gone chrome_pids 10 || pkill -9 -f "chromium.*--kiosk" 2>/dev/null
+  echo "gestopt."
+}
+
+cmd_start() {
+  [ -x "$KIOSK_SH" ] || { echo "kiosk.sh niet gevonden: $KIOSK_SH" >&2; exit 1; }
+  echo "start $KIOSK_SH ..."
+  setsid nohup "$KIOSK_SH" >/tmp/flash-kiosk.log 2>&1 &
+  sleep 6
+  cmd_status
+}
+
+cmd_hard() { cmd_stop; sleep 2; cmd_start; }
+
+cmd_wipe() {
+  cmd_stop; sleep 1
+  echo "wis chromium-profiel: $CHROME_PROFILE"
+  rm -rf "$CHROME_PROFILE"
+  sleep 1
+  cmd_start
+}
+
+cmd_session() {
+  echo "herstart lightdm (hele desktopsessie)..."
+  sudo systemctl restart lightdm
+  sleep 15
+  cmd_status
+}
+
+cmd_shot() {
+  local out="${1:-/tmp/kiosk.png}"
+  if command -v grim >/dev/null; then
+    grim "$out" && echo "$out"
+  elif command -v scrot >/dev/null; then
+    scrot -o "$out" && echo "$out"
+  else
+    echo "geen grim/scrot" >&2; exit 1
+  fi
+}
+
+cmd_logs() {
+  echo "=== /tmp/flash-kiosk.log ==="; tail -n 40 /tmp/flash-kiosk.log 2>/dev/null
+  echo "=== ~/.xsession-errors ==="; tail -n 40 "$HOME/.xsession-errors" 2>/dev/null
+  echo "=== journal (user) ==="; journalctl --user -n 40 --no-pager 2>/dev/null
+}
+
+case "${1:-status}" in
+  status)  cmd_status ;;
+  restart) cmd_restart ;;
+  reload)  cmd_reload ;;
+  hard)    cmd_hard ;;
+  wipe)    cmd_wipe ;;
+  stop)    cmd_stop ;;
+  start)   cmd_start ;;
+  session) cmd_session ;;
+  shot)    cmd_shot "${2:-}" ;;
+  url)     cmd_url ;;
+  logs)    cmd_logs ;;
+  *) sed -n '2,20p' "$0"; exit 1 ;;
+esac
