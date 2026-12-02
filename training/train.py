@@ -10,7 +10,12 @@ import argparse
 import shutil
 from pathlib import Path
 
+import ultralytics.data.build as _build
 from ultralytics import YOLO
+
+# WSL caps pinned host memory, so cuMemHostAlloc fails with "out of memory"
+# in the dataloaders (train and val). Never pin.
+_build.PIN_MEMORY = False
 
 
 def main():
@@ -24,7 +29,7 @@ def main():
 
     model = YOLO("yolov8m.pt")
     model.train(data=args.data, epochs=args.epochs, imgsz=args.imgsz, batch=args.batch, device=0,
-                workers=4, patience=15, project="/data/runs", name="yolov8m_flash", exist_ok=True,
+                workers=2, patience=15, project="/data/runs", name="yolov8m_flash", exist_ok=True,
                 hsv_v=0.5, fliplr=0.5, mosaic=1.0, close_mosaic=10)
     best = Path("/data/runs/yolov8m_flash/weights/best.pt")
     metrics = YOLO(best).val(data=args.data, imgsz=args.imgsz, device=0)
