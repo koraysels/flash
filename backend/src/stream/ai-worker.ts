@@ -6,7 +6,7 @@
  * work never blocks the main event loop's dequeue timer or MJPEG emission.
  */
 import { parentPort, workerData } from 'worker_threads'
-import { createCanvas, loadImage } from '@napi-rs/canvas'
+import { createCanvas, loadImage, type Canvas, type Image } from '@napi-rs/canvas'
 import { BestShots, type Shot } from './best-shot'
 import { join } from 'path'
 import { Detector } from '../ai/detector'
@@ -18,6 +18,7 @@ import { TrapSpeedCalculator, type TrapMeasurement } from '../analysis/trap-spee
 import { applyHomography, scaleHomography } from '../analysis/homography'
 import { annotateFrame } from '../ai/annotator'
 import { letterboxSize, nativeInput } from '../ai/letterbox'
+import { Enhancer, enhanceEnabledFor, enhancerFile } from '../ai/enhancer'
 
 // ---- types shared with main thread -----------------------------------------------
 
@@ -56,7 +57,7 @@ export type WorkerResultMsg = {
   counts: { AB: number; BA: number; speeders: number }
   frameWidth: number
   frameHeight: number
-  timing: { decodeMs: number; canvasMs: number; inferenceMs: number; trackMs: number; totalMs: number }
+  timing: { decodeMs: number; enhanceMs?: number; canvasMs: number; inferenceMs: number; trackMs: number; totalMs: number }
   recentTrapMeasurements: TrapMeasurement[]
   annotatedJpeg?: Buffer
   // Final ticket photos: the unannotated frame in which the speeder was largest.
@@ -156,7 +157,7 @@ function initTrapCalc(): void {
 
 // Periodic timing summary — log to stderr every 100 frames so you can see per-stage costs
 let frameCount = 0
-const timingSum = { decodeMs: 0, canvasMs: 0, inferenceMs: 0, trackMs: 0, totalMs: 0 }
+const timingSum = { decodeMs: 0, enhanceMs: 0, canvasMs: 0, inferenceMs: 0, trackMs: 0, totalMs: 0 }
 let timingWindowStart = performance.now()
 
 // Returns the normalised Y of a counting line at a given normalised X.
@@ -168,7 +169,39 @@ function lineYAtX(pts: number[], nx: number, fallback: number): number {
   return y1 + ((y2 - y1) / (x2 - x1)) * (nx - x1)
 }
 
-detector.init()
+// AI restoration before YOLO, per camera (FLASH_ENHANCE / FLASH_ENHANCE_CAMERAS).
+// Loaded before 'ready'; a missing model leaves it null and frames stay raw.
+let enhancer: Enhancer | null = null
+let lastEnhanceErr = 0
+
+async function enhanced(img: Image): Promise<Image | Canvas> {
+  if (!enhancer) return img
+  try {
+    const canvas = createCanvas(img.width, img.height)
+    const ctx = canvas.getContext('2d')
+    ctx.drawImage(img, 0, 0)
+    const data = ctx.getImageData(0, 0, img.width, img.height)
+    data.data.set(await enhancer.enhance(data.data, img.width, img.height))
+    ctx.putImageData(data, 0, 0)
+    return canvas
+  } catch (err) {
+    const now = Date.now()
+    if (now - lastEnhanceErr > 60_000) {
+      lastEnhanceErr = now
+      console.warn(`[ai:${cameraId}] enhance failed, using the raw frame: ${(err as Error).message}`)
+    }
+    return img
+  }
+}
+
+const enhancerReady = enhanceEnabledFor(cameraId, process.env)
+  ? Enhancer.load(join(process.cwd(), 'models', enhancerFile(process.env))).then((e) => {
+      enhancer = e
+      if (e) console.log(`[ai:${cameraId}] AI restoration on (${enhancerFile(process.env)})`)
+    })
+  : Promise.resolve()
+
+Promise.all([detector.init(), enhancerReady])
   .then(() => {
     if (NATIVE) console.log(`[ai:${cameraId}] YOLO at source resolution (${MODEL.name})`)
     parentPort!.postMessage({ type: 'ready' })
@@ -197,7 +230,10 @@ parentPort!.on('message', async (msg: WorkerAnalyseMsg | WorkerResetMsg | Worker
   const t0 = performance.now()
 
   try {
-    const img = await loadImage(msg.jpeg)
+    const raw = await loadImage(msg.jpeg)
+    const tDecoded = performance.now()
+    // Enhanced frame feeds YOLO and the kiosk stream; ticket photos stay raw (msg.jpeg).
+    const img = await enhanced(raw)
     const { width, height } = img
     const t1 = performance.now()
 
@@ -354,7 +390,8 @@ parentPort!.on('message', async (msg: WorkerAnalyseMsg | WorkerResetMsg | Worker
     const t4 = performance.now()
 
     const timing = {
-      decodeMs: Math.round(t1 - t0),
+      decodeMs: Math.round(tDecoded - t0),
+      enhanceMs: Math.round(t1 - tDecoded),
       canvasMs: Math.round(t2 - t1),
       inferenceMs: Math.round(t3 - t2),
       trackMs: Math.round(t4 - t3),
@@ -366,6 +403,7 @@ parentPort!.on('message', async (msg: WorkerAnalyseMsg | WorkerResetMsg | Worker
     if (process.env.FLASH_AI_TIMING) {
       frameCount++
       timingSum.decodeMs += timing.decodeMs
+      timingSum.enhanceMs += timing.enhanceMs
       timingSum.canvasMs += timing.canvasMs
       timingSum.inferenceMs += timing.inferenceMs
       timingSum.trackMs += timing.trackMs
@@ -375,11 +413,11 @@ parentPort!.on('message', async (msg: WorkerAnalyseMsg | WorkerResetMsg | Worker
         const fps = (50 / (now - timingWindowStart)) * 1000
         process.stderr.write(
           `[ai-worker:${cameraId}] avg over 50f @ ${fps.toFixed(1)}fps | ` +
-          `decode=${(timingSum.decodeMs / 50).toFixed(1)} canvas=${(timingSum.canvasMs / 50).toFixed(1)} ` +
+          `decode=${(timingSum.decodeMs / 50).toFixed(1)} enhance=${(timingSum.enhanceMs / 50).toFixed(1)} canvas=${(timingSum.canvasMs / 50).toFixed(1)} ` +
           `infer=${(timingSum.inferenceMs / 50).toFixed(1)} track=${(timingSum.trackMs / 50).toFixed(1)} ` +
           `total=${(timingSum.totalMs / 50).toFixed(1)}ms\n`
         )
-        timingSum.decodeMs = timingSum.canvasMs = timingSum.inferenceMs = timingSum.trackMs = timingSum.totalMs = 0
+        timingSum.decodeMs = timingSum.enhanceMs = timingSum.canvasMs = timingSum.inferenceMs = timingSum.trackMs = timingSum.totalMs = 0
         timingWindowStart = now
       }
     }

@@ -59,6 +59,8 @@ CMD ["sh", "-c", "\
   esac; \
   mkdir -p models; \
   [ -f \"models/$F\" ] || curl -fsSL -o \"models/$F\" \"$U\"; \
+  if [ \"$FLASH_ENHANCE\" = on ]; then for d in 0 50 100; do E=realesr_general_x4v3_dn$d.onnx; \
+    [ -f \"models/$E\" ] || curl -fsSL -o \"models/$E\" \"https://github.com/koraysels/flash/releases/download/v0.2.0-models/$E\" || echo \"[enhance] $E missing\"; done; fi; \
   echo \"[model] using $F\"; \
   pnpm exec prisma migrate deploy && \
   pnpm exec tsx src/index.ts"]
