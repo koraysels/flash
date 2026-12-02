@@ -84,6 +84,12 @@ const NEW_TRACK_PROX_FRAC = 1.1     // OR: within this many box-sizes of a SAME-
 const COAST_VEL_DAMP = 0.75         // each coasted (unmatched) frame, decay velocity by this — a lost box slows instead of flying ahead at stale speed (perspective decel / occlusion). 0.75^6≈0.18 after a full gap
 const RENDER_MEAS_WEIGHT = 0.55     // matched-frame box render: weight toward the raw detection centre vs the Kalman centre. Lower = more KF damping = less frame-to-frame wiggle (yolov8s boxes jitter); the KF is corrected toward the measurement on matched frames so lead stays small. Coasted tracks render off the KF prediction, unaffected.
 
+// A new track starts moving along its zone's heading instead of at rest: the
+// prediction then follows the car from the 2nd frame. The speed is a cautious
+// guess (box sizes per second, ~a third of a car at 100 km/h) and the Kalman
+// velocity variance stays high, so the first measurement corrects it.
+const SEED_BOXES_PER_S = 3
+
 const rMeas = (conf: number): number => 4 + (1 - conf) ** 2 * 56
 
 export class KF2D {
@@ -539,11 +545,22 @@ export class Tracker {
       }
       if (recover) { this.attachDetection(near!.t, det, timestamp); continue }
       if (sameCar) continue
+      const kf = new KF2D(cx, cy, this.cfg.qPos, this.cfg.qVel)
+      const zone = this.zoneOf(cx, det.y2)
+      if (zone >= 0) {
+        // Zone heading is in normalised units; turn it into a pixel direction.
+        const dir = this.dirZones[zone].dir
+        const px = dir.x * this.frameW, py = dir.y * this.frameH
+        const m = Math.hypot(px, py) || 1
+        const v0 = SEED_BOXES_PER_S * Math.max(w, h)
+        kf.vx = (px / m) * v0
+        kf.vy = (py / m) * v0
+      }
       this.tracks.push({
         ...det,
         id: this.nextId++,
         cx, cy, bcx: cx, bcy: det.y2 - h * 0.05,
-        kf: new KF2D(cx, cy, this.cfg.qPos, this.cfg.qVel),
+        kf,
         w, h, lastTs: timestamp,
         classVotes: new Map([[det.class, 1]]),
         history: [{ cx, cy, timestamp }],
