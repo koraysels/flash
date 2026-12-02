@@ -55,11 +55,12 @@ CMD ["sh", "-c", "\
     yolov8s) U=\"https://github.com/ultralytics/assets/releases/download/v8.4.0/yolov8s.onnx\"; F=yolov8s.onnx;; \
     yolov8s_native) U=\"https://github.com/koraysels/flash/releases/download/v0.2.0-models/yolov8s_native.onnx\"; F=yolov8s_native.onnx;; \
     yolov8m_native) U=\"https://github.com/koraysels/flash/releases/download/v0.2.0-models/yolov8m_native.onnx\"; F=yolov8m_native.onnx;; \
+    yolov8m_flash) U=\"\"; F=yolov8m_flash.onnx;; \
     yolov8m) U=\"https://github.com/ultralytics/assets/releases/download/v8.4.0/yolov8m.onnx\"; F=yolov8m.onnx;; \
     *) U=\"https://github.com/koraysels/flash/releases/download/v0.1.0-models/traffic_detector.onnx\"; F=traffic_detector.onnx;; \
   esac; \
   mkdir -p models; \
-  [ -f \"models/$F\" ] || curl -fsSL -o \"models/$F\" \"$U\"; \
+  [ -f \"models/$F\" ] || [ -z \"$U\" ] || curl -fsSL -o \"models/$F\" \"$U\"; \
   if [ \"$FLASH_ENHANCE\" = on ]; then for d in 0 50 100; do E=realesr_general_x4v3_dn${d}_rgba.onnx; \
     [ -f \"models/$E\" ] || curl -fsSL -o \"models/$E\" \"https://github.com/koraysels/flash/releases/download/v0.2.0-models/$E\" || echo \"[enhance] $E missing\"; done; fi; \
   echo \"[model] using $F\"; \

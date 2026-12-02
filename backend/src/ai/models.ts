@@ -49,6 +49,16 @@ const REGISTRY: Record<string, ModelProfile> = {
     url: 'https://github.com/koraysels/flash/releases/download/v0.2.0-models/yolov8m_native.onnx',
     dynamic: true,
   },
+  // yolov8m fine-tuned on our own cameras, day and infrared night
+  // (training/). Lives only in the models volume: train.py writes it there.
+  yolov8m_flash: {
+    name: 'yolov8m_flash',
+    file: 'yolov8m_flash.onnx',
+    numClasses: 2,
+    classMap: { 0: 'car', 1: 'truck' },
+    url: '',
+    dynamic: true,
+  },
   yolov8m: {
     name: 'yolov8m',
     file: 'yolov8m.onnx',
