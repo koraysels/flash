@@ -27,12 +27,12 @@ describe('enhanceEnabledFor', () => {
 
 describe('enhancerFile', () => {
   it('picks the nearest exported denoise strength, default 50', () => {
-    expect(enhancerFile({})).toBe('realesr_general_x4v3_dn50.onnx')
-    expect(enhancerFile({ FLASH_ENHANCE_DENOISE: '0' })).toBe('realesr_general_x4v3_dn0.onnx')
-    expect(enhancerFile({ FLASH_ENHANCE_DENOISE: '0.2' })).toBe('realesr_general_x4v3_dn0.onnx')
-    expect(enhancerFile({ FLASH_ENHANCE_DENOISE: '0.8' })).toBe('realesr_general_x4v3_dn100.onnx')
-    expect(enhancerFile({ FLASH_ENHANCE_DENOISE: 'lots' })).toBe('realesr_general_x4v3_dn50.onnx')
-    expect(enhancerFile({ FLASH_ENHANCE_DENOISE: '7' })).toBe('realesr_general_x4v3_dn50.onnx')
+    expect(enhancerFile({})).toBe('realesr_general_x4v3_dn50_rgba.onnx')
+    expect(enhancerFile({ FLASH_ENHANCE_DENOISE: '0' })).toBe('realesr_general_x4v3_dn0_rgba.onnx')
+    expect(enhancerFile({ FLASH_ENHANCE_DENOISE: '0.2' })).toBe('realesr_general_x4v3_dn0_rgba.onnx')
+    expect(enhancerFile({ FLASH_ENHANCE_DENOISE: '0.8' })).toBe('realesr_general_x4v3_dn100_rgba.onnx')
+    expect(enhancerFile({ FLASH_ENHANCE_DENOISE: 'lots' })).toBe('realesr_general_x4v3_dn50_rgba.onnx')
+    expect(enhancerFile({ FLASH_ENHANCE_DENOISE: '7' })).toBe('realesr_general_x4v3_dn50_rgba.onnx')
   })
 })
 
