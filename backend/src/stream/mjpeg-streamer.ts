@@ -8,6 +8,7 @@ import { emitFrame } from '../socket/server'
 import { db } from '../db'
 import type { WorkerInitData, WorkerResultMsg } from './ai-worker'
 import { cropVehicle } from './snapshot'
+import { saveTicket } from '../tickets/store'
 import type { TrackerConfig } from '../ai/tracker'
 import { DEFAULT_TRACKER_CONFIG } from '../ai/tracker'
 import { resolveFfmpegPath } from './ffmpeg-path'
@@ -51,7 +52,7 @@ export class MJPEGStreamer extends EventEmitter {
   // Latest state published by the worker
   private boxes: Box[] = []
   /** Speeders waiting for their photo. */
-  private pendingTickets = new Map<number, SpeedEvent>()
+  private pendingTickets = new Map<number, { event: SpeedEvent; paper: boolean }>()
   private counts = { AB: 0, BA: 0, speeders: 0 }
   private lastFrameWidth = 768
   private lastFrameHeight = 576
@@ -187,8 +188,11 @@ export class MJPEGStreamer extends EventEmitter {
               }
               publishSpeed(base)
               // The ticket follows when the worker has the best photo of this
-              // vehicle. The strobe never waits for that.
-              if (ticketWanted(ticketsEnabled(), e.speedKmh, this.maxSpeedKmh)) this.pendingTickets.set(e.trackId, base)
+              // vehicle. The strobe never waits for that. Every speeder gets a
+              // ticket on the Tickets page; paper only while tickets are on.
+              if (isSpeeding(e.speedKmh)) {
+                this.pendingTickets.set(e.trackId, { event: base, paper: ticketWanted(ticketsEnabled(), e.speedKmh, this.maxSpeedKmh) })
+              }
               // Persist speeders (only) for the history speed stats. Fire-and-forget
               // with a swallowed error so a DB hiccup never stalls the live pipeline.
               if (e.direction && this.maxSpeedKmh !== null && e.speedKmh > this.maxSpeedKmh) {
@@ -210,7 +214,10 @@ export class MJPEGStreamer extends EventEmitter {
             if (!ticket) continue
             this.pendingTickets.delete(shot.trackId)
             void cropVehicle(shot.jpeg, shot.box)
-              .then((crop) => publishTicket({ ...ticket, snapshot: crop.toString('base64') }))
+              .then((crop) => {
+                void saveTicket(ticket.event, crop)
+                if (ticket.paper) publishTicket({ ...ticket.event, snapshot: crop.toString('base64') })
+              })
               .catch((err) => console.warn(`[mjpeg:${this.cameraId}] vehicle crop failed, no ticket: ${err}`))
           }
 

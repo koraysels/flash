@@ -82,3 +82,14 @@ model FlashSettings {
   ticketMinOver  Int     @default(0)
   updatedAt     DateTime @updatedAt
 }
+
+// Every speeder's ticket (photo + data) for the Tickets page; pruned to the newest.
+model Ticket {
+  id        Int      @id @default(autoincrement())
+  cameraId  String
+  createdAt DateTime @default(now())
+  data      Json
+  jpeg      Bytes
+
+  @@index([createdAt])
+}

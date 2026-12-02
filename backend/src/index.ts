@@ -2,6 +2,7 @@ import Fastify, { FastifyServerOptions } from 'fastify'
 import cors from '@fastify/cors'
 import { cameraRoutes } from './routes/cameras'
 import { flashRoutes } from './routes/flash'
+import { ticketRoutes } from './routes/tickets'
 import { authRoutes } from './auth'
 import { initSocketServer } from './socket/server'
 import { CameraWorkerManager, setManager } from './camera-worker'
@@ -18,6 +19,7 @@ export async function buildApp(opts: FastifyServerOptions = {}) {
   await app.register(authRoutes)
   await app.register(cameraRoutes)
   await app.register(flashRoutes)
+  await app.register(ticketRoutes)
   return app
 }
 
