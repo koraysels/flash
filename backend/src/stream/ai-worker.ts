@@ -18,6 +18,7 @@ import { TrapSpeedCalculator, type TrapMeasurement } from '../analysis/trap-spee
 import { applyHomography, scaleHomography } from '../analysis/homography'
 import { annotateFrame } from '../ai/annotator'
 import { letterboxSize, nativeInput } from '../ai/letterbox'
+import { onRoad as onRoadMask } from '../analysis/road-mask'
 import { Enhancer, enhanceEnabledFor, enhancerFile } from '../ai/enhancer'
 
 // ---- types shared with main thread -----------------------------------------------
@@ -73,23 +74,10 @@ const NATIVE = nativeInput(process.env, MODEL)
 
 const { cameraId, lineA, lineB, lineAPoints, lineBPoints, maxSpeedKmh, homographyMatrix, calibrationWidth, calibrationHeight, trapSpeedEnabled, trackingConfig: rawTrackingConfig, directionZones } = workerData as WorkerInitData
 
-// Ray-casting point-in-polygon on a flattened normalised polygon [x1,y1,x2,y2,...].
-function pip(nx: number, ny: number, poly: number[]): boolean {
-  if (poly.length < 6) return false
-  let inside = false
-  const n = poly.length / 2
-  for (let i = 0, j = n - 1; i < n; j = i++) {
-    const xi = poly[i * 2], yi = poly[i * 2 + 1]
-    const xj = poly[j * 2], yj = poly[j * 2 + 1]
-    if (((yi > ny) !== (yj > ny)) && (nx < ((xj - xi) * (ny - yi)) / (yj - yi) + xi)) inside = !inside
-  }
-  return inside
-}
 const zonePolys = (directionZones ?? []).map((z) => z.polygon)
-// Direction zones are the road mask: a detection passes if its ground point is
-// inside any zone. No zones → no mask (everything passes); add zones per camera.
+// Direction zones are the road mask (with a small margin, see road-mask.ts).
 function onRoad(nx: number, ny: number): boolean {
-  return zonePolys.some((p) => pip(nx, ny, p))
+  return onRoadMask(nx, ny, zonePolys)
 }
 const trackingConfig: TrackerConfig = { ...DEFAULT_TRACKER_CONFIG, ...rawTrackingConfig }
 
