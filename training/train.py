@@ -1,0 +1,42 @@
+"""Fine-tune yolov8m on the auto-labelled Flash dataset and export it for the backend.
+
+Starts from COCO yolov8m (what runs live), trains on our cameras at their own
+resolution, then exports a dynamic-input ONNX (FLASH_MODEL=yolov8m_flash,
+classes 0=car 1=truck) next to the live models.
+
+    python train.py --data /data/dataset/data.yaml --models /models
+"""
+import argparse
+import shutil
+from pathlib import Path
+
+from ultralytics import YOLO
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--data", required=True)
+    ap.add_argument("--models", required=True, help="backend models volume")
+    ap.add_argument("--epochs", type=int, default=60)
+    ap.add_argument("--batch", type=int, default=16)
+    ap.add_argument("--imgsz", type=int, default=736)   # 704x576 / 720x576 frames, 32 grid
+    args = ap.parse_args()
+
+    model = YOLO("yolov8m.pt")
+    model.train(data=args.data, epochs=args.epochs, imgsz=args.imgsz, batch=args.batch, device=0,
+                workers=4, patience=15, project="/data/runs", name="yolov8m_flash", exist_ok=True,
+                hsv_v=0.5, fliplr=0.5, mosaic=1.0, close_mosaic=10)
+    best = Path("/data/runs/yolov8m_flash/weights/best.pt")
+    metrics = YOLO(best).val(data=args.data, imgsz=args.imgsz, device=0)
+    print("val mAP50", metrics.box.map50, "mAP50-95", metrics.box.map, flush=True)
+    onnx = YOLO(best).export(format="onnx", dynamic=True, simplify=True, opset=17, imgsz=640)
+    # New file name only; never overwrite a model the backend may be using.
+    target = Path(args.models) / "yolov8m_flash.onnx"
+    if target.exists():
+        target = Path(args.models) / f"yolov8m_flash_{best.stat().st_mtime:.0f}.onnx"
+    shutil.copy(onnx, target)
+    print("exported", target, flush=True)
+
+
+if __name__ == "__main__":
+    main()
