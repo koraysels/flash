@@ -53,17 +53,7 @@ function Layout() {
               : 'text-xs tracking-widest uppercase text-stone-400 hover:text-black px-2 py-1'
           }
         >
-          Flits
-        </NavLink>
-        <NavLink
-          to="/admin/tickets"
-          className={({ isActive }) =>
-            isActive
-              ? 'text-xs tracking-widest uppercase bg-black text-white px-2 py-1'
-              : 'text-xs tracking-widest uppercase text-stone-400 hover:text-black px-2 py-1'
-          }
-        >
-          Tickets
+          Strobo &amp; tickets
         </NavLink>
       </nav>
       <main className="p-6">
@@ -85,7 +75,7 @@ export default function App() {
           <Route path="cameras" element={<Cameras />} />
           <Route path="history" element={<History />} />
           <Route path="flash" element={<Flash />} />
-          <Route path="tickets" element={<Tickets />} />
+          <Route path="tickets" element={<Navigate to="/" replace />} />
           <Route path="cameras/:id/calibrate" element={<CameraCalibrate />} />
         </Route>
         <Route path="/camera/:cameraId" element={<CameraDisplay />} />

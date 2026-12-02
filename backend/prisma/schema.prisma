@@ -76,6 +76,8 @@ model FlashSettings {
   cooldown      Float
   dedupWindow   Float
   hlsLatency    Float
+  // Off = the strobe ignores speed events (lamp stays dark); tickets are separate.
+  flashEnabled   Boolean @default(true)
   // Paper tickets: while ticketsEnabled, every event over the limit carries a crop.
   // ticketMinOver is unused (every flash prints); the column stays to avoid a migration.
   ticketsEnabled Boolean @default(false)

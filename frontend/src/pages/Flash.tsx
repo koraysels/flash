@@ -4,7 +4,7 @@ import { getFlashSettings, saveFlashSettings, type FlashSettings, type FlashSett
 import { Button, PageHeader, Panel } from '../components/ui/primitives'
 import { Spinner } from '../components/ui/Spinner'
 
-type NumberKey = Exclude<keyof FlashSettings, 'ticketsEnabled'>
+type NumberKey = Exclude<keyof FlashSettings, 'flashEnabled' | 'ticketsEnabled'>
 
 const FIELDS: Array<{ key: NumberKey; label: string; unit: string }> = [
   { key: 'flashSpeed', label: 'Flitssnelheid', unit: '' },
@@ -58,6 +58,19 @@ export default function Flash() {
     <div className="max-w-xl">
       <PageHeader eyebrow="Flash · stroboscoop" title="Flits" />
       <Panel>
+        <label className="flex items-center gap-3 text-xs mb-4">
+          <span className="flex-1 uppercase tracking-widest">Flits</span>
+          <button
+            type="button"
+            onClick={() => save.mutate({ ...fields(), flashEnabled: !settings.flashEnabled })}
+            disabled={save.isPending}
+            className={`border-2 border-black px-3 py-1 text-sm uppercase tracking-widest ${
+              settings.flashEnabled ? 'bg-black text-white' : ''
+            }`}
+          >
+            {settings.flashEnabled ? 'Aan' : 'Uit'}
+          </button>
+        </label>
         <form onSubmit={submit} className="space-y-3">
           {FIELDS.map(({ key, label, unit }) => (
             <label key={key} className="flex items-center gap-3 text-xs">

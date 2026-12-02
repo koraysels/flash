@@ -12,6 +12,7 @@ const DEFAULTS: FlashSettings = {
   cooldown: 1,
   dedupWindow: 10,
   hlsLatency: HLS_LATENCY_S,
+  flashEnabled: true,
   // FLASH_SNAPSHOT is the pre-switch default, so an existing deployment keeps
   // behaving as its env says until someone flips the switch in the web app.
   ticketsEnabled: process.env.FLASH_SNAPSHOT === '1',
