@@ -8,11 +8,12 @@ import { emitFrame } from '../socket/server'
 import { db } from '../db'
 import type { WorkerInitData, WorkerResultMsg } from './ai-worker'
 import { cropVehicle } from './snapshot'
+import { saveTicket } from '../tickets/store'
 import type { TrackerConfig } from '../ai/tracker'
 import { DEFAULT_TRACKER_CONFIG } from '../ai/tracker'
 import { resolveFfmpegPath } from './ffmpeg-path'
 import { AnnotatedEncoder } from './annotated-encoder'
-import { publishSpeed, HLS_LATENCY_S } from '../mqtt/publisher'
+import { publishSpeed, publishTicket, HLS_LATENCY_S, type SpeedEvent } from '../mqtt/publisher'
 import { ticketsEnabled } from '../flash/service'
 import { ticketWanted } from '../flash/settings'
 import { dayTotal } from '../flash/day-total'
@@ -50,6 +51,8 @@ export class MJPEGStreamer extends EventEmitter {
 
   // Latest state published by the worker
   private boxes: Box[] = []
+  /** Speeders waiting for their photo. */
+  private pendingTickets = new Map<number, { event: SpeedEvent; paper: boolean }>()
   private counts = { AB: 0, BA: 0, speeders: 0 }
   private lastFrameWidth = 768
   private lastFrameHeight = 576
@@ -113,6 +116,7 @@ export class MJPEGStreamer extends EventEmitter {
   }
 
   private spawnWorker(): Promise<void> {
+    this.pendingTickets.clear()   // a new worker knows nothing about the old tracks
     return new Promise((resolve, reject) => {
       const initData: WorkerInitData = {
         cameraId: this.cameraId,
@@ -182,24 +186,12 @@ export class MJPEGStreamer extends EventEmitter {
                 frameHeight: msg.frameHeight,
                 dailySpeeders: total === undefined ? undefined : total - later,
               }
-              // Attach a vehicle crop for flash-ticket-printer, switched from
-              // the web app. It adds ~20-40 kB of base64 to the message, which
-              // the strobe consumer does not need, so it only rides along for
-              // events that will actually be printed. Cropping is async, so
-              // publish happens on the next tick — consumers schedule off `ts`,
-              // not off arrival time, so the extra few ms are harmless.
-              const wanted = ticketWanted(ticketsEnabled(), e.speedKmh, this.maxSpeedKmh)
-              const box = msg.boxes.find((b) => b.id === e.trackId)
-              if (wanted && msg.rawJpeg && box) {
-                const jpeg = msg.rawJpeg
-                void cropVehicle(jpeg, box)
-                  .then((crop) => publishSpeed({ ...base, snapshot: crop.toString('base64') }))
-                  .catch((err) => {
-                    console.warn(`[mjpeg:${this.cameraId}] vehicle crop failed, no ticket: ${err}`)
-                    publishSpeed(base)
-                  })
-              } else {
-                publishSpeed(base)
+              publishSpeed(base)
+              // The ticket follows when the worker has the best photo of this
+              // vehicle. The strobe never waits for that. Every speeder gets a
+              // ticket on the Tickets page; paper only while tickets are on.
+              if (isSpeeding(e.speedKmh)) {
+                this.pendingTickets.set(e.trackId, { event: base, paper: ticketWanted(ticketsEnabled(), e.speedKmh, this.maxSpeedKmh) })
               }
               // Persist speeders (only) for the history speed stats. Fire-and-forget
               // with a swallowed error so a DB hiccup never stalls the live pipeline.
@@ -215,6 +207,18 @@ export class MJPEGStreamer extends EventEmitter {
                 }).catch(() => { /* non-fatal: history stat write failed */ })
               }
             }
+          }
+
+          for (const shot of msg.shots ?? []) {
+            const ticket = this.pendingTickets.get(shot.trackId)
+            if (!ticket) continue
+            this.pendingTickets.delete(shot.trackId)
+            void cropVehicle(shot.jpeg, shot.box)
+              .then((crop) => {
+                void saveTicket(ticket.event, crop)
+                if (ticket.paper) publishTicket({ ...ticket.event, snapshot: crop.toString('base64') })
+              })
+              .catch((err) => console.warn(`[mjpeg:${this.cameraId}] vehicle crop failed, no ticket: ${err}`))
           }
 
           emitFrame({

@@ -13,6 +13,7 @@ const PORT = Number(process.env.MQTT_PORT ?? 1883)
 const USER = process.env.MQTT_USER ?? 'flash'
 const PASS = process.env.MQTT_PASS ?? ''
 const TOPIC = process.env.MQTT_TOPIC ?? 'krocky/speed'
+const TICKET_TOPIC = process.env.MQTT_TICKET_TOPIC ?? 'krocky/ticket'
 const SPEED_FLOOR = Number(process.env.MQTT_SPEED_FLOOR ?? 0)
 // Estimated delay (s) between detection (ts) and the moment it shows on the kiosk
 // screen — encode + HLS segmenting + player buffer. Tune per kiosk; published so
@@ -131,13 +132,11 @@ export function connectMqtt(): void {
  * immediately, drops the event if the broker is unreachable, never throws.
  * Payload schema: docs/mqtt-speed-format.md.
  */
-export function publishSpeed(e: SpeedEvent): void {
-  if (!client || !client.connected) return       // broker down -> drop, don't block
-  if (e.speedKmh < SPEED_FLOOR) return            // coarse prefilter; real limit is downstream
-  // camelCase keys (trackId/speedKmh/maxSpeedKmh) — this is the schema the strobe
-  // service parses. Only hls_latency_s is snake_case. Must match exactly or the
-  // strobe reads undefined and silently ignores the message.
-  const payload = JSON.stringify({
+// camelCase keys (trackId/speedKmh/maxSpeedKmh) — this is the schema the strobe
+// service parses. Only hls_latency_s is snake_case. Must match exactly or the
+// strobe reads undefined and silently ignores the message.
+function encode(e: SpeedEvent): string {
+  return JSON.stringify({
     feed: e.feed,
     location: e.location,
     direction: e.direction,
@@ -153,7 +152,18 @@ export function publishSpeed(e: SpeedEvent): void {
     dailySpeeders: e.dailySpeeders,
     snapshot: e.snapshot,
   })
-  client.publish(TOPIC, payload, { qos: 0 })
+}
+
+/** Own topic: the strobe must never see a second message for the same vehicle. */
+export function publishTicket(e: SpeedEvent): void {
+  if (!client || !client.connected) return
+  client.publish(TICKET_TOPIC, encode(e), { qos: 0 })
+}
+
+export function publishSpeed(e: SpeedEvent): void {
+  if (!client || !client.connected) return       // broker down -> drop, don't block
+  if (e.speedKmh < SPEED_FLOOR) return            // coarse prefilter; real limit is downstream
+  client.publish(TOPIC, encode(e), { qos: 0 })
   publishCount++
   lastPublishAt = Date.now()
   lastEvent = { speedKmh: Math.round(e.speedKmh * 10) / 10, location: e.location, direction: e.direction, ts: e.ts }

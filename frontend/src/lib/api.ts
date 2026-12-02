@@ -150,6 +150,31 @@ export type DailyCountRow = {
   camera?: { name: string }
 }
 
+export type TicketMeta = {
+  id: number
+  createdAt: string
+  event: {
+    feed: string
+    location: string
+    direction: 'AB' | 'BA' | null
+    trackId: number
+    speedKmh: number
+    maxSpeedKmh: number | null
+    ts: number
+    vehicleClass?: string
+    frameWidth?: number
+    frameHeight?: number
+    dailySpeeders?: number
+  }
+}
+
+/** Newest first; `before` pages back by ticket id. */
+export async function getTickets(before?: number): Promise<TicketMeta[]> {
+  const res = await fetch(`${BASE}/tickets?limit=200${before ? `&before=${before}` : ''}`)
+  if (!res.ok) throw new Error('Tickets fetch failed')
+  return res.json()
+}
+
 export async function getDailyHistory(days = 14): Promise<DailyCountRow[]> {
   const res = await fetch(`${BASE}/daily?days=${days}`)
   if (!res.ok) throw new Error('History fetch failed')

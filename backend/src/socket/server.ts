@@ -97,6 +97,11 @@ export function reloadKiosk(slug: string): void {
   io?.to(`kiosk:${slug}`).emit('kiosk-reload')
 }
 
+/** A new ticket for the Tickets page; every dashboard gets it. */
+export function emitTicket(ticket: unknown): void {
+  io?.emit('ticket', ticket)
+}
+
 export function emitFrame(event: FrameEvent, rawJpeg?: string): void {
   if (rawJpeg) {
     latestFrames.set(event.cameraId, rawJpeg)

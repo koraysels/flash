@@ -3,6 +3,7 @@ import Dashboard from './pages/Dashboard'
 import Cameras from './pages/Cameras'
 import History from './pages/History'
 import Flash from './pages/Flash'
+import Tickets from './pages/Tickets'
 import CameraCalibrate from './pages/CameraCalibrate'
 import PiDisplay from './pages/PiDisplay'
 import CameraDisplay from './pages/CameraDisplay'
@@ -11,7 +12,7 @@ import PinGate from './components/PinGate'
 function Layout() {
   return (
     <div className="min-h-screen bg-white text-black">
-      <nav className="border-b-2 border-black px-6 py-3 flex items-center gap-8">
+      <nav className="border-b-2 border-black px-6 py-3 flex flex-wrap items-center gap-x-8 gap-y-2">
         <span className="font-bold text-sm tracking-widest uppercase">FLASH</span>
         <NavLink
           to="/"
@@ -54,6 +55,16 @@ function Layout() {
         >
           Flits
         </NavLink>
+        <NavLink
+          to="/tickets"
+          className={({ isActive }) =>
+            isActive
+              ? 'text-xs tracking-widest uppercase bg-black text-white px-2 py-1'
+              : 'text-xs tracking-widest uppercase text-stone-400 hover:text-black px-2 py-1'
+          }
+        >
+          Tickets
+        </NavLink>
       </nav>
       <main className="p-6">
         <Outlet />
@@ -71,6 +82,7 @@ export default function App() {
           <Route path="/cameras" element={<Cameras />} />
           <Route path="/history" element={<History />} />
           <Route path="/flash" element={<Flash />} />
+          <Route path="/tickets" element={<Tickets />} />
           <Route path="/cameras/:id/calibrate" element={<CameraCalibrate />} />
         </Route>
         <Route path="/camera/:cameraId" element={<CameraDisplay />} />

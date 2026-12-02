@@ -23,8 +23,13 @@ describe('publishSpeed', () => {
     return JSON.parse(publish.mock.calls[0][1])
   }
 
-  it('puts the ticket fields on the wire', async () => {
-    expect(await send({ ...event, ...ticket })).toEqual({ ...event, ...ticket, speedKmh: 138.4 })
+  it('puts the ticket fields on their own topic', async () => {
+    const { connectMqtt, publishTicket } = await import('../mqtt/publisher')
+    connectMqtt()
+    publishTicket({ ...event, ...ticket })
+    expect(publish).toHaveBeenCalledOnce()
+    expect(publish.mock.calls[0][0]).toBe('krocky/ticket')
+    expect(JSON.parse(publish.mock.calls[0][1])).toEqual({ ...event, ...ticket, speedKmh: 138.4 })
   })
 
   it('leaves absent ticket fields out, so the strobe payload is unchanged', async () => {
