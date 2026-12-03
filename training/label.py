@@ -58,11 +58,14 @@ WEIGHTS = {
 }
 # A fused box is kept when its weighted mean score (absent model = 0) reaches
 # KEEP, or when one model alone is this sure of it.
-KEEP = {"day": 0.35, "dark": 0.30, "ir": 0.12}
-SOLO = {"rfdetr": 0.60, "yolo": 0.65, "owl": 0.45}
+KEEP = {"day": 0.30, "dark": 0.25, "ir": 0.08}
+SOLO = {"rfdetr": 0.40, "yolo": 0.75, "owl": 0.30}
 # OWLv2 "truck" fires on signs and gantries; it must be surer of a truck.
 OWL_TRUCK_FLOOR = {"day": 0.40, "dark": 0.35, "ir": 0.25}
 WBF_IOU = 0.55
+DUP_IOU = 0.45
+STATIC_SHARE = 0.1
+STATIC_EXACT_SHARE = 0.08
 # Largest box, as a share of the frame. A truck close to the camera is big by
 # day; on infrared OWLv2 draws boxes around whole queues of lights.
 MAX_AREA = {"day": 0.25, "dark": 0.25, "ir": 0.03}
@@ -101,10 +104,11 @@ def plausible(box, w, h, mode):
 
 
 def fuse(dets, w, h, mode):
-    """dets: {model: [(x1,y1,x2,y2,score,cls)]} -> [(x1,y1,x2,y2,score,cls)].
+    """dets: {model: [(x1,y1,x2,y2,score,cls)]} -> [(x1,y1,x2,y2,score,cls,models)].
 
     WBF runs class-agnostic (a van called car by one model and truck by another
-    is one vehicle); the class is then the weighted vote of the source boxes.
+    is one vehicle). Models often give one box both a car and a truck/bus score,
+    so each model casts one vote, for its best class in the cluster.
     """
     models = [m for m in dets if dets[m]]
     if not models:
@@ -119,17 +123,21 @@ def fuse(dets, w, h, mode):
     out = []
     for nb in fb:
         box = (nb[0] * w, nb[1] * h, nb[2] * w, nb[3] * h)
-        best = {}
-        votes = [0.0, 0.0]
+        best = {}                           # model -> (score, cls) of its best box here
         for m in models:
             for b in dets[m]:
-                if iou(box, b) >= WBF_IOU:
-                    best[m] = max(best.get(m, 0.0), b[4])
-                    votes[b[5]] += wts[m] * b[4]
-        score = sum(wts[m] * s for m, s in best.items()) / total
-        solo = any(s >= SOLO[m] for m, s in best.items())
+                if iou(box, b) >= WBF_IOU and b[4] > best.get(m, (0.0, 0))[0]:
+                    best[m] = (b[4], b[5])
+        if not best:
+            continue
+        score = sum(wts[m] * s for m, (s, _c) in best.items()) / total
+        solo = any(s >= SOLO[m] for m, (s, _c) in best.items())
         if score >= KEEP[mode] or solo:
-            out.append((*box, max(score, max(best.values(), default=0.0)), int(votes[1] > votes[0])))
+            votes = [0.0, 0.0]
+            for m, (s, c) in best.items():
+                votes[c] += wts[m] * s
+            out.append((*box, max(score, max(s for s, _c in best.values())), int(votes[1] > votes[0]),
+                        sorted(best)))
     return out
 
 
@@ -138,6 +146,19 @@ def drop_groups(boxes):
     def area(b):
         return (b[2] - b[0]) * (b[3] - b[1])
     return [b for b in boxes if sum(contains(b, o) for o in boxes if o is not b and area(o) < area(b)) < 2]
+
+
+def drop_duplicates(boxes, mode):
+    """One vehicle, two boxes: overlapping boxes that WBF did not merge (glare,
+    a headlight pair next to the car). Keeps the higher score. At night a box
+    mostly inside a better one goes too; by day that would hit queued cars."""
+    kept = []
+    for b in sorted(boxes, key=lambda b: b[4], reverse=True):
+        if any(iou(b, k) > DUP_IOU or (mode == "dark" and (contains(k, b) or contains(b, k)) and iou(b, k) > 0.2)
+               for k in kept):
+            continue
+        kept.append(b)
+    return kept
 
 
 class Labeler:
@@ -201,7 +222,44 @@ class Labeler:
 def fuse_frame(dets, mode, w, h):
     dets = {m: [tuple(b) for b in bs if plausible(b, w, h, mode)] for m, bs in dets.items()}
     boxes = [b for b in fuse(dets, w, h, mode) if plausible(b, w, h, mode)]
-    return drop_groups(boxes)
+    return drop_duplicates(drop_groups(boxes), mode)
+
+
+def static_cells(frames):
+    """Grid cells (8 px, centre + size) of boxes that keep coming back at the
+    same spot in one camera's frames: signs, lamps, gantries. Two tiers:
+    OWLv2-only boxes in 10% of the frames (near cells counted together), and
+    any box in exactly the same cell in 8% of the frames. Far queues of real
+    traffic also come back, but they wander between cells and stay below that.
+    Only for cameras with 1000+ frames; the small extra sets have parked
+    vehicles that are real."""
+    if len(frames) < 1000:
+        return set()
+    exact = {}
+    for boxes in frames:
+        for c in {cell(b) for b in boxes}:
+            exact[c] = exact.get(c, 0) + 1
+    static = {c for c, n in exact.items() if n >= STATIC_EXACT_SHARE * len(frames)}
+    counts = {}
+    for boxes in frames:
+        seen = set()
+        for b in boxes:
+            if b[6] == ["owl"]:
+                seen.add(cell(b))
+        for c in seen:
+            counts[c] = counts.get(c, 0) + 1
+    limit = max(5, STATIC_SHARE * len(frames))
+    near = {}
+    for (x, y, bw, bh), n in counts.items():
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                k = (x + dx, y + dy, bw, bh)
+                near[k] = near.get(k, 0) + n
+    return static | {c for c, n in near.items() if n >= limit}
+
+
+def cell(b):
+    return (int((b[0] + b[2]) / 16), int((b[1] + b[3]) / 16), int((b[2] - b[0]) / 16), int((b[3] - b[1]) / 16))
 
 
 def frames_by_camera(root):
@@ -214,21 +272,30 @@ def frames_by_camera(root):
 
 def write_labels(path, boxes, w, h):
     with open(path, "w") as f:
-        for x1, y1, x2, y2, _s, c in boxes:
+        for x1, y1, x2, y2, _s, c, *_ in boxes:
             f.write(f"{c} {(x1 + x2) / 2 / w:.6f} {(y1 + y2) / 2 / h:.6f} {(x2 - x1) / w:.6f} {(y2 - y1) / h:.6f}\n")
 
 
 def refuse(out, holdout=None):
-    n = 0
+    """Fuse again from the stored raw detections, then drop static OWLv2-only
+    boxes per camera. Writes every label file that exists for a raw frame."""
+    by_cam = {}
     for raw in sorted((out / "raw").glob("*.json")):
         r = json.loads(raw.read_text())
         w, h = r["size"]
-        for lab in (out / "labels" / r["split"] / f"{raw.stem}.txt",
-                    Path(holdout or out) / "labels" / f"{raw.stem}.txt"):
-            if lab.exists():
-                write_labels(lab, fuse_frame(r["dets"], r["mode"], w, h), w, h)
-                n += 1
-    print("refused", n, "frames", flush=True)
+        by_cam.setdefault(raw.stem.split("_")[0], []).append((raw.stem, r, fuse_frame(r["dets"], r["mode"], w, h)))
+    n = dropped = 0
+    for cam, frames in by_cam.items():
+        static = static_cells([f[2] for f in frames])
+        for stem, r, boxes in frames:
+            keep = [b for b in boxes if cell(b) not in static]
+            dropped += len(boxes) - len(keep)
+            w, h = r["size"]
+            for lab in (out / "labels" / r["split"] / f"{stem}.txt", Path(holdout or out) / "labels" / f"{stem}.txt"):
+                if lab.exists():
+                    write_labels(lab, keep, w, h)
+                    n += 1
+    print("refused", n, "frames, static boxes dropped:", dropped, flush=True)
 
 
 def main():

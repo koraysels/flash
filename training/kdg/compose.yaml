@@ -8,7 +8,7 @@
 #   S3_SECRET_KEY=[[KDG_S3_SECRET_KEY]]
 #   S3_BUCKET=flitser
 #   S3_PREFIX=flash
-#   STAGES=sync label holdout labels_up train eval upload
+#   STAGES=sync label holdout refuse labels_up train eval upload
 services:
   train:
     build:
@@ -32,7 +32,7 @@ services:
       IMGSZ: ${IMGSZ:-736}
       WORKERS: ${WORKERS:-8}
       GPUS: ${GPUS:-2}
-      STAGES: ${STAGES:-sync label holdout labels_up train eval upload}
+      STAGES: ${STAGES:-sync label holdout refuse labels_up train eval upload}
       PIN_MEMORY: "1"
       HF_HOME: /data/cache/hf
       YOLO_CONFIG_DIR: /data/cache/ultralytics

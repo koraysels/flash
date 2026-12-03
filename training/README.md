@@ -34,11 +34,26 @@ Labels only have to be as good as possible, speed does not matter. Per frame:
 - OWLv2 large, "a car" / "a truck" (the only one that sees much on infrared).
 
 Boxes are fused with Weighted Box Fusion (`ensemble-boxes`), class-agnostic,
-weights per light mode; the class is the score-weighted vote of the source
-boxes, so a van one model calls car and another truck stays one box. Classes:
-COCO car -> car; bus, truck -> truck; motorcycles and bicycles are dropped.
-The old filters stay: per-class floors, max box area (25% of the frame in
-colour, 3% on infrared), aspect 0.25-4, a box that swallows 2+ others goes.
+with weights per light mode. A fused box stays when its weighted mean score
+passes the mode's floor or one model alone is sure (RF-DETR 0.40, OWLv2 0.30,
+YOLO11x 0.75: YOLO11x alone kept firing on a gantry foot in antwerpen-noord).
+Each model casts one class vote per box, for its best class, so a van one
+model calls car and another truck stays one box. Classes: COCO car -> car;
+bus, truck -> truck; motorcycles and bicycles are dropped. Vans mostly come out
+as car, white delivery vans and pickups often as truck.
+
+Filters: max box area (25% of the frame in colour, 3% on infrared), aspect
+0.25-4, a box that swallows 2+ others goes, overlapping duplicates go (IoU >
+0.45; in the dark colour mode also a box mostly inside a better one, which is
+what headlight glare produces), and per camera the boxes that sit at the same
+spot in many frames (signs, lamps: an exact 8 px cell in 8% of the frames, or
+an OWLv2-only box near it in 10%). The static pass needs all frames of a
+camera, so it runs in the `refuse` stage after `label`.
+
+Tuned against the 30 human-counted frames (teacher found/true: day 138/140,
+dark 70/67, infrared 208/228) and checked by eye on contact sheets of every
+camera by day and night. Because the teacher was tuned on them, the holdout
+favours the teacher a little; the students never see those frames.
 
 Light mode: `ir` when the frame is colourless (kleine-bareel at night),
 `dark` when it is colour but mean brightness V < 110 (antwerpen-noord, leonard
@@ -75,7 +90,7 @@ S3_ACCESS_KEY=[[KDG_S3_ACCESS_KEY]]
 S3_SECRET_KEY=[[KDG_S3_SECRET_KEY]]
 S3_BUCKET=flitser
 S3_PREFIX=flash
-STAGES=sync label holdout labels_up train eval upload
+STAGES=sync label holdout refuse labels_up train eval upload
 ```
 
 Stages (`STAGES`, space separated, rerun any subset):
