@@ -282,7 +282,23 @@ Pi 3 has a local fix in it.
 
 **Kiosk path.** Chromium opens a local loader
 (`http://127.0.0.1:8099/loader.html`) that shows black until the site is
-reachable, then loads `/display/FLASH-PI-0X` in an iframe. That page plays the
+reachable, then loads `/display/FLASH-PI-0X` in an iframe.
+
+**Network: Tailscale first, Cloudflare as fallback.** `kiosk.sh` gives the
+loader two URLs, best first: `http://100.71.177.9:8080/display/…` over
+Tailscale, which runs direct over the LAN, and
+`https://flash.cursorpointer.be/display/…` through the Cloudflare tunnel. On
+the Pis a 2 s HLS segment took about 0.3 s over Tailscale and 3 to 8 s through
+Cloudflare, so the player never got a buffer and the stream stuttered.
+
+If Tailscale fails two checks in a row (about 6 s), the loader switches
+straight to Cloudflare. The old picture stays up until then, so the screen
+does not go black in between. It moves back to Tailscale only after ten good
+checks in a row (about 30 s), which stops a flaky link from making it bounce.
+With both down the screen is black, and it shows whichever comes back first.
+
+Change the order per Pi with `KIOSK_BASES="http://a/display/ https://b/display/"`.
+The code is in the `flash-artnet` repo: `deploy/kiosk.sh` and `deploy/loader.html`.
 annotated HLS stream of the camera assigned to the slot. The dashboard
 "Systeemstatus" shows per Pi whether the page is alive (heartbeat) and
 streaming (segment fetches).
@@ -301,6 +317,66 @@ online anyway: kill `kiosk.sh` and Chromium, `rm -rf ~/.cache/chromium`, start
 - Detection model: `FLASH_MODEL` in the Komodo stack env.
 - Printer timing: `PRINT_ON_FLASH=0` in the printer's `.env`.
 - Lamp: the Flits switch. Tickets: the Tickets switch.
+
+### Own detection models
+
+We fine-tune our own YOLO on frames from our own cameras, day and infrared
+night. Stock COCO models find almost no cars on the night picture. You pick
+the model name yourself (lowercase, digits and `_`, e.g. `krocky_v2`), and the
+same name shows up in five places:
+
+| Where | What |
+|---|---|
+| ONNX file | `<name>.onnx` in the models volume `flash_flash_models` |
+| GitHub release | `https://github.com/koraysels/flash/releases/download/<tag>/<name>.onnx` |
+| `backend/src/ai/models.ts` | registry entry: file, `numClasses`, `classMap`, `url`, `dynamic: true` |
+| `backend/Dockerfile` | `case` line, so a fresh volume downloads the file on first start |
+| Komodo `flash` stack env | `FLASH_MODEL=<name>` picks the model |
+
+```mermaid
+flowchart LR
+  C[1 Collect<br/>flash-collect] --> L[2 Label<br/>label.py] --> V[3 Check labels<br/>human sample]
+  V --> T[4 Train<br/>train.py] --> E[5 Compare<br/>vs live model] --> R[6 Release<br/>GitHub asset]
+  R --> P[7 Register<br/>PR: models.ts + Dockerfile] --> S[8 Switch<br/>FLASH_MODEL]
+```
+
+1. Collect. Komodo stack `flash-collect` saves a frame per camera every
+   ~20 s to volume `flash_train_data`, under `/data/frames/<camera>/<YYYYMMDD>/`.
+   It keeps running, so each round has more frames to work with. Older frames
+   are in the `training-data` release (`extra-frames.tar`).
+2. Label. `training/label.py` runs as a one-shot job in Komodo stack
+   `flash-train` on the GPU box. Daytime frames get YOLO11x plus RT-DETR-x,
+   night frames OWLv2-large, and the boxes are filtered on score per class,
+   size, aspect and containment. Empty `/data/dataset/labels` first: the script
+   skips frames that already have a label, so old mistakes would stick. The
+   newest 15% of each camera becomes the validation set.
+3. Check labels. Someone counts the real cars on a random sample of frames.
+   In round 1 the labels scored 98% precision and 95% recall; the misses were
+   big trucks, after which the day max-area filter went up to 25%.
+4. Train. `training/train.py` fine-tunes yolov8m from COCO at imgsz 736 with
+   two classes, `car` and `truck`, and exports a dynamic-input ONNX. On WSL
+   `PIN_MEMORY` has to be off or CUDA host allocation runs out of memory.
+   Live detection keeps using the same GPU while it trains.
+5. Compare. Run the new and the live model on the validation split (mAP50
+   per class) and on the hand-checked frames (cars found out of cars present,
+   day and night apart, conf 0.45). In round 1 stock yolov8m found 26% and
+   `yolov8m_flash` 92%.
+6. Release. Upload `<name>.onnx` to a GitHub release on this repo, with a tag
+   like `v0.3.0-models`. Don't replace a file the live backend downloads.
+7. Register. Open a PR that adds the `models.ts` entry and the `Dockerfile`
+   line. Merging it changes nothing live.
+8. Switch. Set `FLASH_MODEL=<name>` in the Komodo `flash` stack env and
+   redeploy, then keep an eye on the AI fps and the counts. Start from the raw
+   env value: it contains Komodo variable refs such as `[[FLASH_PASSWORD]]`,
+   and rewriting it from the resolved values breaks the login.
+
+To roll back, set `FLASH_MODEL` to the previous name and redeploy. Old models
+stay in the volume and in their release, so it is one restart.
+
+| Model | What | Where |
+|---|---|---|
+| `yolov8m_native` | stock COCO yolov8m, dynamic input | release `v0.2.0-models` |
+| `yolov8m_flash` | round 1, own day and night frames, 2 classes | models volume only |
 
 ### Key files
 
