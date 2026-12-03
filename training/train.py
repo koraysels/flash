@@ -8,6 +8,7 @@ classes 0=car 1=truck) next to the live models.
 """
 import argparse
 import shutil
+import time
 from pathlib import Path
 
 import ultralytics.data.build as _build
@@ -25,10 +26,14 @@ def main():
     ap.add_argument("--epochs", type=int, default=60)
     ap.add_argument("--batch", type=int, default=16)
     ap.add_argument("--imgsz", type=int, default=736)   # 704x576 / 720x576 frames, 32 grid
+    ap.add_argument("--pause", type=float, default=0.0,
+                    help="seconds to idle after each batch; the GPU is shared with live detection")
     ap.add_argument("--name", default="yolov8m_flash", help="run name and exported model name")
     args = ap.parse_args()
 
     model = YOLO("yolov8m.pt")
+    if args.pause:
+        model.add_callback("on_train_batch_end", lambda _trainer: time.sleep(args.pause))
     model.train(data=args.data, epochs=args.epochs, imgsz=args.imgsz, batch=args.batch, device=0,
                 workers=2, patience=15, project="/data/runs", name=args.name, exist_ok=True,
                 hsv_v=0.5, fliplr=0.5, mosaic=1.0, close_mosaic=10)

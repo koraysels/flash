@@ -15,6 +15,7 @@ it is never a near-duplicate of a training frame.
 import argparse
 import os
 import shutil
+import time
 from pathlib import Path
 
 import numpy as np
@@ -125,6 +126,8 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--limit", type=int, default=0, help="per camera, 0 = all")
     ap.add_argument("--every", type=int, default=1, help="keep every Nth frame")
+    ap.add_argument("--pause", type=float, default=0.0,
+                    help="seconds to idle after each frame; the GPU is shared with live detection")
     args = ap.parse_args()
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -160,6 +163,8 @@ def main():
             stats["frames"] += 1
             stats["boxes"] += len(boxes)
             stats["night"] += night
+            if args.pause:
+                time.sleep(args.pause)
             if stats["frames"] % 200 == 0:
                 print(stats, flush=True)
 
