@@ -32,6 +32,9 @@ services:
       IMGSZ: ${IMGSZ:-736}
       WORKERS: ${WORKERS:-8}
       GPUS: ${GPUS:-2}
+      TEACHER_NAME: ${TEACHER_NAME:-teacher_v2}
+      EVAL_NAME: ${EVAL_NAME:-eval_v2}
+      EVAL_MODELS: ${EVAL_MODELS:-}
       STAGES: ${STAGES:-sync label holdout refuse labels_up train eval upload}
       PIN_MEMORY: "1"
       HF_HOME: /data/cache/hf
