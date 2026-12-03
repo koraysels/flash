@@ -25,20 +25,21 @@ def main():
     ap.add_argument("--epochs", type=int, default=60)
     ap.add_argument("--batch", type=int, default=16)
     ap.add_argument("--imgsz", type=int, default=736)   # 704x576 / 720x576 frames, 32 grid
+    ap.add_argument("--name", default="yolov8m_flash", help="run name and exported model name")
     args = ap.parse_args()
 
     model = YOLO("yolov8m.pt")
     model.train(data=args.data, epochs=args.epochs, imgsz=args.imgsz, batch=args.batch, device=0,
-                workers=2, patience=15, project="/data/runs", name="yolov8m_flash", exist_ok=True,
+                workers=2, patience=15, project="/data/runs", name=args.name, exist_ok=True,
                 hsv_v=0.5, fliplr=0.5, mosaic=1.0, close_mosaic=10)
-    best = Path("/data/runs/yolov8m_flash/weights/best.pt")
+    best = Path(f"/data/runs/{args.name}/weights/best.pt")
     metrics = YOLO(best).val(data=args.data, imgsz=args.imgsz, device=0)
     print("val mAP50", metrics.box.map50, "mAP50-95", metrics.box.map, flush=True)
     onnx = YOLO(best).export(format="onnx", dynamic=True, simplify=True, opset=17, imgsz=640)
     # New file name only; never overwrite a model the backend may be using.
-    target = Path(args.models) / "yolov8m_flash.onnx"
+    target = Path(args.models) / f"{args.name}.onnx"
     if target.exists():
-        target = Path(args.models) / f"yolov8m_flash_{best.stat().st_mtime:.0f}.onnx"
+        target = Path(args.models) / f"{args.name}_{best.stat().st_mtime:.0f}.onnx"
     shutil.copy(onnx, target)
     print("exported", target, flush=True)
 
