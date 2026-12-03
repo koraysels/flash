@@ -48,20 +48,23 @@ from ultralytics import YOLO
 NAME_TO_OURS = {"car": 0, "bus": 1, "truck": 1}
 
 # Lowest score each model contributes to the fusion; the fused score decides.
-FLOOR = {"rfdetr": 0.20, "yolo": 0.20, "owl": 0.10}
+FLOOR = {"rfdetr": 0.20, "yolo": 0.20, "owl": 0.10, "v1": 0.20}
 # Model weights per light mode. RF-DETR is the strongest COCO model, OWLv2 the
-# only one that sees anything on infrared.
+# only one that sees anything on infrared. "v1" is our first fine-tuned
+# yolov8m_flash (runs/yolov8m_flash): it knows these cameras and is strongest
+# on the lit colour cameras at night, so it weighs most in "dark".
 WEIGHTS = {
-    "day":  {"rfdetr": 3.0, "yolo": 2.0, "owl": 1.0},
-    "dark": {"rfdetr": 3.0, "yolo": 2.0, "owl": 1.0},
-    "ir":   {"rfdetr": 1.0, "yolo": 1.0, "owl": 3.0},
+    "day":  {"rfdetr": 3.0, "yolo": 2.0, "owl": 1.0, "v1": 1.0},
+    "dark": {"rfdetr": 3.0, "yolo": 2.0, "owl": 1.0, "v1": 2.0},
+    "ir":   {"rfdetr": 1.0, "yolo": 1.0, "owl": 3.0, "v1": 1.0},
 }
 # A fused box is kept when its weighted mean score (absent model = 0) reaches
 # KEEP, or when one model alone is this sure of it.
 KEEP = {"day": 0.30, "dark": 0.25, "ir": 0.08}
-SOLO = {"rfdetr": 0.40, "yolo": 0.75, "owl": 0.30}
+SOLO = {"rfdetr": 0.40, "yolo": 0.75, "owl": 0.30, "v1": 0.50}
 # OWLv2 "truck" fires on signs and gantries; it must be surer of a truck.
 OWL_TRUCK_FLOOR = {"day": 0.40, "dark": 0.35, "ir": 0.25}
+V1_IMGSZ = 736                          # what v1 was trained at
 WBF_IOU = 0.55
 DUP_IOU = 0.45
 STATIC_SHARE = 0.1
@@ -110,10 +113,10 @@ def fuse(dets, w, h, mode):
     is one vehicle). Models often give one box both a car and a truck/bus score,
     so each model casts one vote, for its best class in the cluster.
     """
-    models = [m for m in dets if dets[m]]
+    wts = WEIGHTS[mode]
+    models = [m for m in dets if dets[m] and m in wts]
     if not models:
         return []
-    wts = WEIGHTS[mode]
     boxes = [[[b[0] / w, b[1] / h, b[2] / w, b[3] / h] for b in dets[m]] for m in models]
     scores = [[b[4] for b in dets[m]] for m in models]
     labels = [[0] * len(dets[m]) for m in models]
@@ -262,6 +265,34 @@ def cell(b):
     return (int((b[0] + b[2]) / 16), int((b[1] + b[3]) / 16), int((b[2] - b[0]) / 16), int((b[3] - b[1]) / 16))
 
 
+def run_v1(model, img, device):
+    r = model.predict(img, imgsz=V1_IMGSZ, conf=FLOOR["v1"], device=device, verbose=False)[0]
+    return [(*xyxy, s, int(c)) for xyxy, s, c in
+            zip(r.boxes.xyxy.tolist(), r.boxes.conf.tolist(), r.boxes.cls.tolist()) if int(c) in (0, 1)]
+
+
+def add_v1(out, holdout, weights, shard, nshards):
+    """Add v1's boxes to the stored raw detections; the other models are not rerun."""
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    model = YOLO(weights)
+    n = 0
+    for i, raw in enumerate(sorted((out / "raw").glob("*.json"))):
+        if i % nshards != shard:
+            continue
+        r = json.loads(raw.read_text())
+        if "v1" in r["dets"]:
+            continue
+        img_path = out / "images" / r["split"] / f"{raw.stem}.jpg"
+        if not img_path.exists() and holdout:
+            img_path = Path(holdout) / "images" / f"{raw.stem}.jpg"
+        if not img_path.exists():
+            continue
+        r["dets"]["v1"] = run_v1(model, Image.open(img_path).convert("RGB"), device)
+        raw.write_text(json.dumps(r))
+        n += 1
+    print(f"v1 added to {n} frames (shard {shard})", flush=True)
+
+
 def frames_by_camera(root):
     cams = {}
     for p in sorted(Path(root).rglob("*.jpg")):
@@ -308,13 +339,18 @@ def main():
     ap.add_argument("--shard", default="0/1", help="i/n: this process labels every nth frame, offset i")
     ap.add_argument("--refuse", action="store_true",
                     help="only redo the fusion from the stored raw detections (no models, no GPU)")
-    ap.add_argument("--holdout", default=None, help="with --refuse: also relabel the frames moved here")
+    ap.add_argument("--holdout", default=None, help="with --refuse/--add-v1: also the frames moved here")
+    ap.add_argument("--add-v1", default=None, metavar="WEIGHTS",
+                    help="only run v1 (yolov8m_flash best.pt) and add its boxes to the stored raw detections")
     ap.add_argument("--pause", type=float, default=0.0,
                     help="seconds to idle after each frame; the GPU is shared with live detection")
     args = ap.parse_args()
     shard, nshards = (int(x) for x in args.shard.split("/"))
 
     out = Path(args.out)
+    if args.add_v1:
+        add_v1(out, args.holdout, args.add_v1, shard, nshards)
+        return
     if args.refuse:
         refuse(out, args.holdout)
         return

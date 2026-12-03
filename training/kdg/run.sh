@@ -12,6 +12,7 @@ S3_BUCKET="${S3_BUCKET:-flitser}"
 S3_PREFIX="${S3_PREFIX:-flash}"
 S3_REGION="${S3_REGION:-garage}"
 # Students: "name=base_checkpoint=batch", one per GPU, trained side by side.
+# The base can be an earlier run's best.pt to fine-tune from it.
 STUDENTS="${STUDENTS:-flitser_11l_v2=yolo11l.pt=32 flitser_11x_v2=yolo11x.pt=20}"
 TEACHER_NAME="${TEACHER_NAME:-teacher_v2}"
 EVAL_NAME="${EVAL_NAME:-eval_v2}"
@@ -63,6 +64,17 @@ if has label; then
   for ((g = 0; g < GPUS; g++)); do
     bg "label$g" env CUDA_VISIBLE_DEVICES=$g python /app/label.py --frames "$DATA/frames" "${EXTRA_ARG[@]}" \
       --out "$DATASET" --shard "$g/$GPUS"
+  done
+  waitall
+fi
+
+if has add_v1; then
+  # Teacher v3: v1 (yolov8m_flash) joins the ensemble; only v1 runs, the
+  # stored raw detections of the other models are reused.
+  log "add v1 to the raw detections"
+  for ((g = 0; g < GPUS; g++)); do
+    bg "v1_$g" env CUDA_VISIBLE_DEVICES=$g python /app/label.py --out "$DATASET" --holdout "$HOLDOUT" \
+      --add-v1 "$DATA/v1/best.pt" --shard "$g/$GPUS"
   done
   waitall
 fi
@@ -139,7 +151,9 @@ fi
 
 if has eval; then
   log "eval"
+  # EVAL_MODELS: extra "name=weights" pairs (earlier students) next to the baselines.
   MODELS=(--model yolov8m_coco=yolov8m.pt --model yolov8m_flash_v1="$DATA/v1/best.pt")
+  for m in ${EVAL_MODELS:-}; do MODELS+=(--model "$m"); done
   for s in $STUDENTS; do
     IFS== read -r name _ _ <<< "$s"
     MODELS+=(--model "$name=$DATA/runs/$name/weights/best.pt")

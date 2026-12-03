@@ -65,6 +65,17 @@ Model License 1.0, which requires a Roboflow platform plan. They are not used.
 With such a plan, `TEACHER_RFDETR=xlarge` or `2xlarge` switches the teacher.
 The teacher is only used to make labels for internal training.
 
+### Teacher v3
+
+v1 (`runs/yolov8m_flash/weights/best.pt`, our first fine-tuned yolov8m) is a
+fifth ensemble member: WBF weight 2 in `dark` (where it is strongest), 1 by
+day and on infrared, alone it counts from 0.50. The `add_v1` stage runs only v1
+and adds its boxes to the stored raw detections; `refuse` then relabels.
+v1's dark weight was picked from 1/2/3 on the holdout (1 and 2 gave the same
+counts); nothing else was tuned on it. v1-only boxes were checked by eye on
+non-holdout frames: mostly real headlight pairs on infrared, plus lamps and a
+sign that the static filter removes.
+
 ### Students (train.py)
 
 `STUDENTS` lists `name=base=batch`, trained in parallel, one per GPU:
@@ -98,6 +109,8 @@ Stages (`STAGES`, space separated, rerun any subset):
 - `sync`: `rclone copy` of `flash/frames`, `flash/extra` and the v1 weights.
 - `label`: `label.py`, one shard per GPU, into `/data/dataset_v2`. Labelled
   frames are skipped on a rerun.
+- `add_v1`: teacher v3, adds v1's boxes to the raw detections (GPU, one shard
+  per GPU).
 - `holdout`: moves the 30 frames in `truth.json` (stem -> number of vehicles a
   human counted) out of train/val into `/data/holdout_v2`.
 - `refuse`: redo only the fusion from the raw per-model detections stored by
@@ -111,5 +124,6 @@ Stages (`STAGES`, space separated, rerun any subset):
   results.csv, plots, val) and `flash/runs/eval_v2/` (report.md,
   report.json, the timed ONNX files).
 
-Overridable: `STUDENTS`, `EPOCHS`, `PATIENCE`, `IMGSZ`, `WORKERS`, `GPUS`,
+Overridable: `STUDENTS` (base may be an earlier best.pt), `EVAL_MODELS`,
+`TEACHER_NAME`, `EVAL_NAME`, `EPOCHS`, `PATIENCE`, `IMGSZ`, `WORKERS`, `GPUS`,
 `TEACHER_RFDETR`, `S3_REGION` (default `garage`).
