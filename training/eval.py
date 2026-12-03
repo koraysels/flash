@@ -22,6 +22,7 @@ from label import light_mode
 
 IOUV = np.linspace(0.5, 0.95, 10)
 HOLDOUT_CONF = 0.45
+SWEEP_CONF = (0.25, 0.35, 0.45, 0.55)
 
 
 def class_map(model):
@@ -110,6 +111,28 @@ def holdout_counts(count_fn, holdout):
     return summary, rows
 
 
+def torch_speed(path, h=576, w=736, runs=200):
+    """GPU time of the PyTorch model, in case ONNX Runtime has no CUDA here."""
+    if not torch.cuda.is_available():
+        return {}
+    net = YOLO(path).model.cuda().eval()
+    out = {}
+    for name, dtype in (("fp32", torch.float32), ("fp16", torch.float16)):
+        m = net.half() if dtype == torch.float16 else net.float()
+        x = torch.rand(1, 3, h, w, device="cuda", dtype=dtype)
+        with torch.no_grad():
+            for _ in range(20):
+                m(x)
+            torch.cuda.synchronize()
+            t = time.perf_counter()
+            for _ in range(runs):
+                m(x)
+            torch.cuda.synchronize()
+        out[f"torch_{name}_ms"] = round((time.perf_counter() - t) / runs * 1000, 2)
+    out["gpu"] = torch.cuda.get_device_name(0)
+    return out
+
+
 def onnx_speed(onnx_path, h=576, w=736, runs=200):
     import onnxruntime as ort
     try:
@@ -153,13 +176,24 @@ def main():
         cmap = class_map(model)
         r = {"weights": path}
         r["val"] = val_map(model, cmap, dataset, args.imgsz, args.device)
-        r["holdout"], r["holdout_frames"] = holdout_counts(
-            lambda img, stem: int(len(predict(model, cmap, img, args.imgsz, HOLDOUT_CONF, args.device)[2])), holdout)
+        # One low-threshold pass, then count per confidence.
+        scores = {}
+        r["holdout_sweep"] = {}
+        for conf in SWEEP_CONF:
+            def count(img, stem, conf=conf):
+                if stem not in scores:
+                    scores[stem] = predict(model, cmap, img, args.imgsz, min(SWEEP_CONF), args.device)[1]
+                return int((scores[stem] >= conf).sum())
+            summ, rows = holdout_counts(count, holdout)
+            r["holdout_sweep"][str(conf)] = summ
+            if conf == HOLDOUT_CONF:
+                r["holdout"], r["holdout_frames"] = summ, rows
         onnx = out / f"{name}.onnx"
         if not onnx.exists():
             exported = YOLO(path).export(format="onnx", dynamic=True, simplify=True, opset=17, imgsz=args.imgsz)
             Path(exported).replace(onnx)
         r["onnx"] = onnx_speed(onnx)
+        r["torch"] = torch_speed(path)
         report[name] = r
         print(name, json.dumps({k: r[k] for k in ("val", "holdout", "onnx")}), flush=True)
         (out / "report.json").write_text(json.dumps(report, indent=2))
@@ -174,6 +208,21 @@ def main():
         lines.append(f"| {name} | {v['mAP50']:.3f} | {v['mAP50-95']:.3f} | {v.get('car_mAP50-95', 0):.3f} | "
                      f"{v.get('truck_mAP50-95', 0):.3f} | {d.get('found')}/{d.get('true')} | {n.get('found')}/{n.get('true')} | "
                      f"{hsum['all']['mae']:.2f} | {o['ms_per_frame']} ({o['provider']}) | {o['output_shape']} |")
+    lines.append("\nHoldout per confidence (found/true day, night, per-frame MAE):\n")
+    lines.append("| model | " + " | ".join(f"conf {c}" for c in SWEEP_CONF) + " |")
+    lines.append("|---|" + "---|" * len(SWEEP_CONF))
+    for name, r in report.items():
+        if name == "teacher_labels":
+            continue
+        cells = []
+        for c in SWEEP_CONF:
+            h = r["holdout_sweep"][str(c)]
+            cells.append(f"{h['day']['found']}/{h['day']['true']}, {h['night']['found']}/{h['night']['true']}, "
+                         f"MAE {h['all']['mae']:.2f}")
+        lines.append(f"| {name} | " + " | ".join(cells) + " |")
+    lines.append("\nGPU timing, PyTorch at 1x3x576x736 (fp32 / fp16 ms): " + ", ".join(
+        f"{n} {r['torch'].get('torch_fp32_ms')}/{r['torch'].get('torch_fp16_ms')}"
+        for n, r in report.items() if n != "teacher_labels" and r.get("torch")))
     t = report["teacher_labels"]["holdout"]
     lines.append(f"\nTeacher labels on the holdout: day {t.get('day', {}).get('found')}/{t.get('day', {}).get('true')}, "
                  f"night {t.get('night', {}).get('found')}/{t.get('night', {}).get('true')}, MAE {t['all']['mae']:.2f}")
