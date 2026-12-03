@@ -26,3 +26,6 @@ workspace.xml
 
 # local Claude settings (can hold API keys)
 .claude/settings.local.json
+
+# local secrets
+.env

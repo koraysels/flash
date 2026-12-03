@@ -48,7 +48,7 @@ export default function PiDisplay() {
           No camera assigned to "{slug}"
         </div>
       )}
-      <AnnotatedFullscreen cameraId={cameraId} />
+      <AnnotatedFullscreen cameraId={cameraId} fit="fill" />
     </div>
   )
 }

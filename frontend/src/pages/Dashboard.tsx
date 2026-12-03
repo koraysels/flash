@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useCameras } from '../hooks/useCameras'
 import { useCameraFeed } from '../hooks/useCameraFeed'
-import { CameraStream } from '../components/CameraStream'
+import { AnnotatedFullscreen } from '../components/AnnotatedFullscreen'
 import { HLSVideoStream } from '../components/HLSVideoStream'
 import { Camera, resetCounts, testMqttFlash, setDisplaySlot, DISPLAY_SLOTS } from '../lib/api'
 import type { TrapMeasurement } from '../hooks/useCameraFeed'
@@ -109,15 +109,11 @@ function CameraCard({ cam, num }: { cam: Camera; num: number }) {
         {viewOnly ? (
           <HLSVideoStream cameraId={cam.id} vehicles={[]} frameSize={null} className="aspect-[4/3] w-full bg-black" />
         ) : (
-        <CameraStream
-          cameraId={cam.id}
-          lineA={cam.countingLineA}
-          lineB={cam.countingLineB}
-          lineAPoints={cam.countingLineAPoints}
-          lineBPoints={cam.countingLineBPoints}
-          maxSpeedKmh={cam.maxSpeedKmh}
-          className="aspect-[4/3]"
-        />
+        // The same baked stream the Pis show: one H.264 stream per card instead
+        // of an MJPEG feed plus a canvas overlay redrawn in the browser.
+        <div className="aspect-[4/3] w-full bg-black">
+          <AnnotatedFullscreen cameraId={cam.id} />
+        </div>
         )}
         {!active && !viewOnly && <LoadingOverlay label="Opstarten…" sub="camera verbindt / herstart — even wachten" />}
       </div>
