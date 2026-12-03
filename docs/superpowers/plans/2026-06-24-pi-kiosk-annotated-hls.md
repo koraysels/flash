@@ -605,7 +605,7 @@ Watch the webhook build.
 
 - [ ] **Step 5: Verify in a desktop browser first**
 
-Open `https://flash.cursorpointer.be/display/<cameraId>` (or the Tailscale URL once Task 5 is done).
+Open `https://<public-host>/display/<cameraId>` (or the Tailscale URL once Task 5 is done).
 Expected: fullscreen video, edge-to-edge, no scrollbar, no header/footer, boxes + HUD burned into the video and perfectly tracking (no ghost/freeze/lag). A few seconds of startup latency is expected.
 
 ---

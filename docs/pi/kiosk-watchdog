@@ -9,7 +9,9 @@
 #
 #   crontab: * * * * * $HOME/FLASH/kiosk-watchdog >> /tmp/kiosk-watchdog.log 2>&1
 set -u
-URL="${KIOSK_HEALTH_URL:-https://flash.cursorpointer.be/api/health}"
+# Addresses stay out of the repo: KIOSK_HEALTH_URL comes from ~/FLASH/kiosk.env.
+[ -f "$HOME/FLASH/kiosk.env" ] && . "$HOME/FLASH/kiosk.env"
+URL="${KIOSK_HEALTH_URL:?set KIOSK_HEALTH_URL in ~/FLASH/kiosk.env}"
 SLOT="$(hostname | tr '[:lower:]' '[:upper:]')"
 STATE=/tmp/kiosk-watchdog.misses
 

@@ -8,9 +8,9 @@ wifi- of andere dialogen.
 
 | Slot          | Hostname      | Tailscale IP     | SSH user  |
 | ------------- | ------------- | ---------------- | --------- |
-| `FLASH-PI-01` | `FLASH-PI-01` | `100.74.132.2`   | `flashpi` |
-| `FLASH-PI-02` | `FLASH-PI-02` | `100.88.211.89`  | `flashpi` |
-| `FLASH-PI-03` | `FLASH-PI-03` | `100.110.131.31` | `flashpi` |
+| `FLASH-PI-01` | `FLASH-PI-01` | `<pi-01-ip>`   | `flashpi` |
+| `FLASH-PI-02` | `FLASH-PI-02` | `<pi-02-ip>`  | `flashpi` |
+| `FLASH-PI-03` | `FLASH-PI-03` | `<pi-03-ip>` | `flashpi` |
 
 Alles loopt over Tailscale. Staat Tailscale op je Mac uit, dan lijkt alles
 "down" terwijl de Pi's gewoon draaien:
@@ -30,7 +30,7 @@ labwc autostart  ->  ~/FLASH/flash-kiosk/deploy/kiosk.sh
                       +- python3 -m http.server 8099 (serveert loader.html)
                       +- chromium --kiosk --app=http://127.0.0.1:8099/loader.html?url=<TARGET>
                                                                                       |
-                              https://flash.cursorpointer.be/display/FLASH-PI-0X <----+
+                              https://<public-host>/display/FLASH-PI-0X <----+
 ```
 
 `kiosk.sh` leidt de URL af uit de **hostname**, dus dezelfde regel werkt op elke
@@ -65,7 +65,7 @@ vanaf je Mac met `ssh flashpi@<ip> "flash-kiosk <cmd>"`.
 Ga van licht naar zwaar; stop zodra het beeld terug is.
 
 ```bash
-PI=100.110.131.31                                  # of .2 / .89
+PI=<pi-03-ip>                                  # of .2 / .89
 
 ssh flashpi@$PI "flash-kiosk status"               # 1. wat is er aan de hand
 ssh flashpi@$PI "flash-kiosk restart"              # 2. alleen de browser
@@ -78,7 +78,7 @@ ssh flashpi@$PI "sudo systemctl reboot"            # 6. reboot (komt vanzelf ter
 ### Screenshot ophalen naar je Mac
 
 ```bash
-PI=100.110.131.31
+PI=<pi-03-ip>
 ssh flashpi@$PI "flash-kiosk shot /tmp/kiosk.png" && \
   scp flashpi@$PI:/tmp/kiosk.png /tmp/kiosk.png && open /tmp/kiosk.png
 ```
@@ -94,7 +94,7 @@ ssh flashpi@$PI "XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-0 grim /
 ### Alle drie in één keer
 
 ```bash
-for PI in 100.74.132.2 100.88.211.89 100.110.131.31; do
+for PI in <pi-01-ip> <pi-02-ip> <pi-03-ip>; do
   echo "=== $PI ==="; ssh -o ConnectTimeout=8 flashpi@$PI "flash-kiosk status"
 done
 ```
@@ -157,9 +157,9 @@ of het aan de Pi ligt of aan Flash:
 
 ```bash
 SLOT=FLASH-PI-03
-curl -s https://flash.cursorpointer.be/api/display/$SLOT            # -> {"cameraId":"...","slot":"..."}
-CAM=$(curl -s https://flash.cursorpointer.be/api/display/$SLOT | sed -n 's/.*"cameraId":"\([^"]*\)".*/\1/p')
-curl -s https://flash.cursorpointer.be/api/cameras/$CAM/annotated/index.m3u8 | head -3
+curl -s https://<public-host>/api/display/$SLOT            # -> {"cameraId":"...","slot":"..."}
+CAM=$(curl -s https://<public-host>/api/display/$SLOT | sed -n 's/.*"cameraId":"\([^"]*\)".*/\1/p')
+curl -s https://<public-host>/api/cameras/$CAM/annotated/index.m3u8 | head -3
 ```
 
 Verwacht: JSON met een `cameraId`, en een playlist die begint met `#EXTM3U`.
@@ -169,10 +169,10 @@ Alle drie de slots in één keer:
 
 ```bash
 for S in FLASH-PI-01 FLASH-PI-02 FLASH-PI-03; do
-  J=$(curl -s --max-time 10 https://flash.cursorpointer.be/api/display/$S)
+  J=$(curl -s --max-time 10 https://<public-host>/api/display/$S)
   C=$(echo "$J" | sed -n 's/.*"cameraId":"\([^"]*\)".*/\1/p')
   printf '%s %s -> %s\n' "$S" "$C" \
-    "$(curl -s --max-time 10 https://flash.cursorpointer.be/api/cameras/$C/annotated/index.m3u8 | head -1)"
+    "$(curl -s --max-time 10 https://<public-host>/api/cameras/$C/annotated/index.m3u8 | head -1)"
 done
 ```
 
@@ -180,11 +180,11 @@ done
 
 Gebruik altijd de publieke URL:
 
-- `https://flash.cursorpointer.be/display/<slot>`
+- `https://<public-host>/display/<slot>`
 
 Niet het oude interne doel:
 
-- `http://100.71.177.9:8080/display/<slot>` — geeft lege replies en zwart scherm.
+- `http://<server-tailscale-ip>:8080/display/<slot>` — geeft lege replies en zwart scherm.
 
 ## Flash-appkant (ter referentie)
 
