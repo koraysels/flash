@@ -3,9 +3,7 @@ import { Detector } from './detector'
 import { Tracker } from './tracker'
 import { DirectionCounter } from '../analysis/counter'
 import { SpeedCalculator } from '../analysis/speed'
-import { join } from 'path'
-
-const MODEL_PATH = join(process.cwd(), 'models/yolov8n.onnx')
+import { activeModel, modelPath } from './models'
 
 export type VehicleInfo = {
   id: number
@@ -49,7 +47,7 @@ export class CameraPipeline {
   ) {
     this.actualWidth = initialWidth
     this.actualHeight = initialHeight
-    this.detector = new Detector(MODEL_PATH)
+    this.detector = new Detector(modelPath(), activeModel().numClasses, activeModel().classMap)
     this.tracker = new Tracker()
     this.counter = new DirectionCounter(initialHeight, lineA, lineB)
     if (homographyMatrix.length === 9) {
@@ -81,7 +79,7 @@ export class CameraPipeline {
     const padY = Math.round((640 - scaledH) / 2)
     const canvas640 = createCanvas(640, 640)
     const ctx640 = canvas640.getContext('2d')
-    ctx640.fillStyle = '#808080'
+    ctx640.fillStyle = '#727272'  // 114,114,114 — YOLO letterbox fill used in training
     ctx640.fillRect(0, 0, 640, 640)
     ctx640.drawImage(img, padX, padY, scaledW, scaledH)
     const rgba640 = ctx640.getImageData(0, 0, 640, 640).data
@@ -102,7 +100,9 @@ export class CameraPipeline {
 
     for (const v of tracked) {
       // Use bottom-center y for counting — ground contact point crosses line more accurately
-      this.counter.updateVehicle(v.id, v.bcx / this.actualWidth, v.bcy / this.actualHeight)
+      if (!v.isPredicted) {
+        this.counter.updateVehicle(v.id, v.bcx / this.actualWidth, v.bcy / this.actualHeight)
+      }
     }
 
     const counts = this.counter.getCounts()
@@ -112,7 +112,9 @@ export class CameraPipeline {
 
       if (this.speedCalc) {
         // Bottom-center projects correctly through homography (calibrated to ground plane)
-        this.speedCalc.addPosition(v.id, v.bcx, v.bcy, Date.now())
+        if (!v.isPredicted) {
+          this.speedCalc.addPosition(v.id, v.bcx, v.bcy, Date.now())
+        }
         speedKmh = this.speedCalc.getSpeed(v.id)
         if (this.speedCalc.isSpeeder(v.id) && !this.countedSpeeders.has(v.id)) {
           this.countedSpeeders.add(v.id)

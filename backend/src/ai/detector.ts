@@ -9,29 +9,27 @@ export type DetectionResult = {
   class: string
 }
 
-// COCO class indices: 2=car, 3=motorcycle, 5=bus, 7=truck
-const VEHICLE_CLASSES: Record<number, string> = {
-  2: 'car',
-  3: 'motorcycle',
-  5: 'bus',
-  7: 'truck',
-}
-
-const INPUT_SIZE = 640
-const CONF_THRESHOLD = 0.35   // lower than default: traffic cams have small/distant vehicles
+// ByteTrack-style: keep low-confidence boxes so the tracker's stage-2 matching
+// can recover occluded/distant vehicles. New tracks still require
+// TrackerConfig.highConfidence, and only confirmed tracks are ever reported.
+const CONF_THRESHOLD = 0.15
 const IOU_THRESHOLD = 0.4     // slightly tighter than default: side-by-side vehicles in lanes
-const NUM_CLASSES = 80
-const NUM_DETECTIONS = 8400
 
 export class Detector {
   private session: ort.InferenceSession | null = null
 
-  constructor(private readonly modelPath: string) {}
+  // numClasses + classMap come from the model profile (models.ts). classMap only
+  // contains the vehicle indices we want to keep; others are dropped.
+  constructor(
+    private readonly modelPath: string,
+    private readonly numClasses: number,
+    private readonly classMap: Record<number, string>,
+  ) {}
 
   async init(): Promise<void> {
     this.session = await ort.InferenceSession.create(this.modelPath, {
-      // CoreML uses the Neural Engine / GPU on Apple Silicon — falls back to CPU gracefully
-      executionProviders: ['coreml', 'cpu'],
+      executionProviders: [{ name: 'cuda', deviceId: 0 }, 'cpu'],
+      graphOptimizationLevel: 'all',
     })
   }
 
@@ -43,7 +41,8 @@ export class Detector {
   }
 
   /**
-   * Detect vehicles in a pre-letterboxed 640×640 RGBA frame.
+   * Detect vehicles in a pre-letterboxed inW×inH RGBA frame (640×640 unless the
+   * model is dynamic and native input is on).
    * padX/padY are the pixel offsets added during letterboxing, scale is the
    * uniform scale factor applied to the source image before padding.
    */
@@ -54,76 +53,79 @@ export class Detector {
     scale: number,
     srcWidth: number,
     srcHeight: number,
+    inW = 640,
+    inH = 640,
   ): Promise<DetectionResult[]> {
     if (!this.session) throw new Error('Detector not initialized')
 
-    const inputTensor = this.preprocess(rgba640)
+    const inputTensor = this.preprocess(rgba640, inW, inH)
     const inputName = this.session.inputNames[0]
     const results = await this.session.run({ [inputName]: inputTensor })
-    const output = results['output0'].data as Float32Array
+    const out = results['output0']
 
-    return this.postprocess(output, padX, padY, scale, srcWidth, srcHeight)
+    return decodeYolo(out.data as Float32Array, out.dims, this.numClasses, this.classMap, padX, padY, scale, srcWidth, srcHeight)
   }
 
-  // Convert 640×640 RGBA → CHW Float32 tensor, normalised to [0, 1]
-  private preprocess(rgba: Uint8ClampedArray): ort.Tensor {
-    const n = INPUT_SIZE * INPUT_SIZE
+  // Convert inW×inH RGBA → CHW Float32 tensor, normalised to [0, 1]
+  private preprocess(rgba: Uint8ClampedArray, inW: number, inH: number): ort.Tensor {
+    const n = inW * inH
     const floatData = new Float32Array(3 * n)
     for (let i = 0; i < n; i++) {
       floatData[i]         = rgba[i * 4]     / 255  // R
       floatData[n + i]     = rgba[i * 4 + 1] / 255  // G
       floatData[2 * n + i] = rgba[i * 4 + 2] / 255  // B
     }
-    return new ort.Tensor('float32', floatData, [1, 3, INPUT_SIZE, INPUT_SIZE])
+    return new ort.Tensor('float32', floatData, [1, 3, inH, inW])
   }
+}
 
-  private postprocess(
-    output: Float32Array,
-    padX: number,
-    padY: number,
-    scale: number,
-    srcWidth: number,
-    srcHeight: number,
-  ): DetectionResult[] {
-    // YOLOv8 output: [1, 84, 8400] in transposed layout
-    // Rows 0-3: cx, cy, w, h in letterboxed 640×640 pixel space
-    // Rows 4-83: class scores
-    const results: DetectionResult[] = []
+/**
+ * YOLOv8 output [1, 4 + numClasses, anchors] (transposed): rows 0-3 are cx, cy,
+ * w, h in model-input pixels, the rest class scores. The anchor count follows
+ * the input size (8400 at 640x640), so it is read from the output dims.
+ */
+export function decodeYolo(
+  output: Float32Array,
+  dims: readonly number[],
+  numClasses: number,
+  classMap: Record<number, string>,
+  padX: number,
+  padY: number,
+  scale: number,
+  srcWidth: number,
+  srcHeight: number,
+): DetectionResult[] {
+  const anchors = dims[2]
+  const results: DetectionResult[] = []
 
-    for (let i = 0; i < NUM_DETECTIONS; i++) {
-      let maxScore = 0
-      let maxClassIdx = -1
-      for (let c = 0; c < NUM_CLASSES; c++) {
-        const score = output[(4 + c) * NUM_DETECTIONS + i]
-        if (score > maxScore) { maxScore = score; maxClassIdx = c }
-      }
-
-      if (maxScore < CONF_THRESHOLD) continue
-      if (!VEHICLE_CLASSES[maxClassIdx]) continue
-
-      // Un-letterbox: subtract padding, divide by uniform scale
-      const cx640 = output[0 * NUM_DETECTIONS + i]
-      const cy640 = output[1 * NUM_DETECTIONS + i]
-      const w640  = output[2 * NUM_DETECTIONS + i]
-      const h640  = output[3 * NUM_DETECTIONS + i]
-
-      const cx = (cx640 - padX) / scale
-      const cy = (cy640 - padY) / scale
-      const w  = w640 / scale
-      const h  = h640 / scale
-
-      results.push({
-        x1: Math.max(0, Math.min(srcWidth,  cx - w / 2)),
-        y1: Math.max(0, Math.min(srcHeight, cy - h / 2)),
-        x2: Math.max(0, Math.min(srcWidth,  cx + w / 2)),
-        y2: Math.max(0, Math.min(srcHeight, cy + h / 2)),
-        confidence: maxScore,
-        class: VEHICLE_CLASSES[maxClassIdx],
-      })
+  for (let i = 0; i < anchors; i++) {
+    let maxScore = 0
+    let maxClassIdx = -1
+    for (let c = 0; c < numClasses; c++) {
+      const score = output[(4 + c) * anchors + i]
+      if (score > maxScore) { maxScore = score; maxClassIdx = c }
     }
 
-    return nms(results, IOU_THRESHOLD)
+    if (maxScore < CONF_THRESHOLD) continue
+    if (!classMap[maxClassIdx]) continue   // keep only the wanted vehicle classes
+
+    // Un-letterbox: subtract padding, divide by uniform scale
+    const cx = (output[i] - padX) / scale
+    const cy = (output[anchors + i] - padY) / scale
+    const w  = output[2 * anchors + i] / scale
+    const h  = output[3 * anchors + i] / scale
+
+    results.push({
+      x1: Math.max(0, Math.min(srcWidth,  cx - w / 2)),
+      y1: Math.max(0, Math.min(srcHeight, cy - h / 2)),
+      x2: Math.max(0, Math.min(srcWidth,  cx + w / 2)),
+      y2: Math.max(0, Math.min(srcHeight, cy + h / 2)),
+      confidence: maxScore,
+      class: classMap[maxClassIdx],
+    })
   }
+
+  return nms(results, IOU_THRESHOLD)
 }
 
 function nms(boxes: DetectionResult[], iouThreshold: number): DetectionResult[] {

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { socket } from '../lib/socket'
 import type { FrameEvent, VehicleInfo } from '../hooks/useCameraFeed'
+import { useMjpegStream } from '../hooks/useMjpegStream'
 
 const CLASS_COLORS: Record<string, string> = {
   car: '#3b82f6',
@@ -9,17 +10,25 @@ const CLASS_COLORS: Record<string, string> = {
   motorcycle: '#8b5cf6',
 }
 
-const STALE_THRESHOLD_MS = 5_000
+const STALE_THRESHOLD_MS = 15_000
 const WATCHDOG_INTERVAL_MS = 2_000
-// Position lerp per rAF frame (~60fps). 0.2 → box reaches 96% of new position within 250ms,
-// settling smoothly between AI detections (~5fps = 200ms apart).
-const LERP = 0.2
+// Cap the draw loop at ~20fps (the AI detection rate). Drawing faster than the
+// data arrives just burns client CPU; 20fps keeps motion smooth without it.
+const DRAW_FPS = 20
+const DRAW_INTERVAL_MS = 1000 / DRAW_FPS
+// Position lerp per draw frame. Tuned for the DRAW_FPS loop (≈3× a 60fps factor)
+// so a box still reaches its new target within ~2 detection cycles.
+const LERP = 0.45
 // Keep a box alive this many detection cycles after it stops being detected,
-// then fade and remove. At ~5fps AI this gives ~2s of tolerance before removal.
+// then fade and remove. At 20fps AI this gives ~0.5s of tolerance before removal.
 const MAX_MISSED = 10
-// Per-rAF lerp factor for displayed speed — drifts the number continuously at 60fps
-// rather than jumping at AI frame rate (~5fps). Reaches ~90% of target in ~56 frames (~0.9s).
-const SPEED_LERP = 0.04
+// Per-draw lerp factor for displayed speed — drifts the number smoothly rather
+// than jumping at the AI frame rate.
+const SPEED_LERP = 0.11
+// Speeder strobe: when a box first exceeds the limit, flash it white a few times,
+// very fast — a camera-flash punch on the offender. 4 on/off cycles × 90ms ≈ 360ms.
+const STROBE_FLASHES = 4
+const STROBE_PERIOD_MS = 90
 
 type SmoothVehicle = {
   id: number
@@ -31,12 +40,12 @@ type SmoothVehicle = {
   // Target position from latest detection
   tx1: number; ty1: number; tx2: number; ty2: number
   missed: number  // detection cycles without a match
+  wasSpeeder: boolean       // latched once it first exceeds the limit
+  strobeStart: number | null // performance.now() when the white strobe began
 }
 
 interface Props {
   cameraId: string
-  vehicles: VehicleInfo[]
-  frameSize: { width: number; height: number } | null
   lineA?: number
   lineB?: number
   lineAPoints?: number[]   // [x1,y1,x2,y2] normalised 0-1; overrides lineA if length===4
@@ -45,12 +54,20 @@ interface Props {
   className?: string
 }
 
-export function CameraStream({ cameraId, vehicles, frameSize, lineA, lineB, lineAPoints, lineBPoints, maxSpeedKmh, className }: Props) {
+export function CameraStream({ cameraId, lineA, lineB, lineAPoints, lineBPoints, maxSpeedKmh, className }: Props) {
   const imgRef = useRef<HTMLImageElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const lastActivityRef = useRef(0)
-  const [imgKey, setImgKey] = useState(0)
   const [stale, setStale] = useState(false)
+
+  // MJPEG stream parsed client-side so we know exact seq for each rendered frame
+  const mjpegFrame = useMjpegStream(cameraId)
+
+  // frameSize learned from socket events
+  const [frameSize, setFrameSize] = useState<{ width: number; height: number } | null>(null)
+
+  // Buffer of vehicles indexed by frameSeq — applied only when matching MJPEG frame renders
+  const vehicleBufferRef = useRef<Map<number, VehicleInfo[]>>(new Map())
 
   // Persisted smooth state — survives re-renders, updated by detection events
   const smoothRef = useRef<Map<number, SmoothVehicle>>(new Map())
@@ -67,12 +84,14 @@ export function CameraStream({ cameraId, vehicles, frameSize, lineA, lineB, line
   const lineBRef = useRef(lineB)
   const lineAPointsRef = useRef(lineAPoints)
   const lineBPointsRef = useRef(lineBPoints)
+  const maxSpeedRef = useRef(maxSpeedKmh)
 
   useEffect(() => { frameSizeRef.current = frameSize }, [frameSize])
   useEffect(() => { lineARef.current = lineA }, [lineA])
   useEffect(() => { lineBRef.current = lineB }, [lineB])
   useEffect(() => { lineAPointsRef.current = lineAPoints }, [lineAPoints])
   useEffect(() => { lineBPointsRef.current = lineBPoints }, [lineBPoints])
+  useEffect(() => { maxSpeedRef.current = maxSpeedKmh }, [maxSpeedKmh])
 
   // Recompute canvas size and layout whenever the container changes
   const recomputeLayout = () => {
@@ -84,10 +103,18 @@ export function CameraStream({ cameraId, vehicles, frameSize, lineA, lineB, line
     if (rect.width === 0 || rect.height === 0) return
 
     const dpr = window.devicePixelRatio || 1
-    canvas.width = rect.width * dpr
-    canvas.height = rect.height * dpr
+    const cw = Math.round(rect.width * dpr)
+    const ch = Math.round(rect.height * dpr)
     const ctx = canvas.getContext('2d')!
-    ctx.scale(dpr, dpr)
+    // Only resize when the dimensions actually change — assigning canvas.width/height
+    // clears the canvas, and recomputeLayout runs on every MJPEG frame. Clearing it
+    // each frame made the overlay flicker between the clear and the next draw.
+    if (canvas.width !== cw || canvas.height !== ch) {
+      canvas.width = cw
+      canvas.height = ch
+      ctx.setTransform(1, 0, 0, 1, 0, 0)
+      ctx.scale(dpr, dpr)
+    }
 
     const fw = frameSizeRef.current?.width ?? img.naturalWidth
     const fh = frameSizeRef.current?.height ?? img.naturalHeight
@@ -111,8 +138,26 @@ export function CameraStream({ cameraId, vehicles, frameSize, lineA, lineB, line
     }
   }
 
-  // Update smooth vehicle targets whenever the AI sends new detections
+  // Buffer incoming socket detections by frameSeq; apply them when the matching MJPEG frame loads
   useEffect(() => {
+    const handler = (event: FrameEvent) => {
+      if (event.cameraId !== cameraId) return
+      vehicleBufferRef.current.set(event.frameSeq, event.vehicles)
+      if (event.frameWidth && event.frameHeight) {
+        setFrameSize({ width: event.frameWidth, height: event.frameHeight })
+      }
+      // Keep buffer small — only the most recent 60 entries
+      if (vehicleBufferRef.current.size > 60) {
+        const oldest = [...vehicleBufferRef.current.keys()].sort((a, b) => a - b)[0]
+        vehicleBufferRef.current.delete(oldest)
+      }
+    }
+    socket.on('frame', handler)
+    return () => { socket.off('frame', handler) }
+  }, [cameraId])
+
+  // Apply vehicles from the buffer when the corresponding MJPEG frame renders
+  const applyVehicles = (vehicles: VehicleInfo[]) => {
     const smooth = smoothRef.current
     const seen = new Set(vehicles.map(v => v.id))
 
@@ -123,13 +168,13 @@ export function CameraStream({ cameraId, vehicles, frameSize, lineA, lineB, line
         s.speedKmh = v.speedKmh
         s.missed = 0
       } else {
-        // New vehicle: start display position at target (no initial jump)
         smooth.set(v.id, {
           id: v.id, class: v.class, speedKmh: v.speedKmh,
           displaySpeed: v.speedKmh,
           x1: v.x1, y1: v.y1, x2: v.x2, y2: v.y2,
           tx1: v.x1, ty1: v.y1, tx2: v.x2, ty2: v.y2,
           missed: 0,
+          wasSpeeder: false, strobeStart: null,
         })
       }
     }
@@ -140,19 +185,25 @@ export function CameraStream({ cameraId, vehicles, frameSize, lineA, lineB, line
         if (s.missed > MAX_MISSED) smooth.delete(id)
       }
     }
-  }, [vehicles])
+  }
 
-  // rAF loop: lerp box positions toward targets, redraw at ~60fps
+  // rAF loop (throttled to DRAW_FPS): lerp box positions toward targets, redraw.
   useEffect(() => {
     let rafId: number
+    let lastDraw = 0
 
-    const draw = () => {
+    const draw = (now: number) => {
+      rafId = requestAnimationFrame(draw)
+      // Throttle to DRAW_FPS — skip frames that arrive sooner.
+      if (now - lastDraw < DRAW_INTERVAL_MS) return
+      lastDraw = now
+
       const canvas = canvasRef.current
       const img = imgRef.current
-      if (!canvas || !img) { rafId = requestAnimationFrame(draw); return }
+      if (!canvas || !img) return
 
       const layout = layoutRef.current
-      if (!layout) { rafId = requestAnimationFrame(draw); return }
+      if (!layout) return
 
       const ctx = canvas.getContext('2d')!
       ctx.clearRect(0, 0, layout.w, layout.h)
@@ -204,6 +255,27 @@ export function CameraStream({ cameraId, vehicles, frameSize, lineA, lineB, line
 
         // Fade boxes that haven't been detected recently
         ctx.globalAlpha = s.missed > 0 ? 0.35 : 1
+
+        // Speeder strobe: latch on the first frame this box exceeds the limit, then
+        // flash its interior white for STROBE_FLASHES fast on/off cycles.
+        const max = maxSpeedRef.current
+        if (s.speedKmh !== null && max != null && s.speedKmh > max && !s.wasSpeeder) {
+          s.wasSpeeder = true
+          s.strobeStart = performance.now()
+        }
+        if (s.strobeStart !== null) {
+          const elapsed = performance.now() - s.strobeStart
+          if (elapsed >= STROBE_FLASHES * STROBE_PERIOD_MS) {
+            s.strobeStart = null
+          } else if (Math.floor(elapsed / (STROBE_PERIOD_MS / 2)) % 2 === 0) {
+            ctx.save()
+            ctx.globalAlpha = 1
+            ctx.fillStyle = '#ffffff'
+            ctx.fillRect(x1, y1, x2 - x1, y2 - y1)
+            ctx.restore()
+          }
+        }
+
         ctx.strokeStyle = color
         ctx.lineWidth = 2
         ctx.setLineDash([])
@@ -219,8 +291,6 @@ export function CameraStream({ cameraId, vehicles, frameSize, lineA, lineB, line
         ctx.fillText(label, x1 + 3, ly - 3)
         ctx.globalAlpha = 1
       }
-
-      rafId = requestAnimationFrame(draw)
     }
 
     rafId = requestAnimationFrame(draw)
@@ -238,7 +308,7 @@ export function CameraStream({ cameraId, vehicles, frameSize, lineA, lineB, line
 
   useEffect(() => { recomputeLayout() }, [frameSize])
 
-  // Stale watchdog: reconnect MJPEG when socket goes quiet
+  // Stale overlay: show reconnecting when socket goes quiet
   useEffect(() => {
     const handler = (event: FrameEvent) => {
       if (event.cameraId !== cameraId) return
@@ -252,11 +322,7 @@ export function CameraStream({ cameraId, vehicles, frameSize, lineA, lineB, line
   useEffect(() => {
     const id = setInterval(() => {
       if (lastActivityRef.current === 0) return
-      if (Date.now() - lastActivityRef.current > STALE_THRESHOLD_MS) {
-        setStale(true)
-        setImgKey(k => k + 1)
-        lastActivityRef.current = Date.now()
-      }
+      if (Date.now() - lastActivityRef.current > STALE_THRESHOLD_MS) setStale(true)
     }, WATCHDOG_INTERVAL_MS)
     return () => clearInterval(id)
   }, [])
@@ -264,13 +330,28 @@ export function CameraStream({ cameraId, vehicles, frameSize, lineA, lineB, line
   return (
     <div className={`relative overflow-hidden bg-black ${className ?? ''}`}>
       <img
-        key={imgKey}
         ref={imgRef}
-        src={`/api/cameras/${cameraId}/mjpeg`}
+        src={mjpegFrame.src || undefined}
+        data-seq={mjpegFrame.seq}
         className="w-full h-full object-contain"
         alt=""
-        onLoad={recomputeLayout}
-        onError={() => setTimeout(() => setImgKey(k => k + 1), 2_000)}
+        onLoad={(e) => {
+          const seq = parseInt((e.target as HTMLImageElement).dataset.seq ?? '0')
+          // AI processes only some frames, so exact seq match is rare.
+          // Find the latest buffered result at or before the current frame.
+          let best: VehicleInfo[] | undefined
+          let bestSeq = -1
+          for (const [k, v] of vehicleBufferRef.current) {
+            if (k <= seq && k > bestSeq) { bestSeq = k; best = v }
+          }
+          if (best) {
+            applyVehicles(best)
+            for (const k of vehicleBufferRef.current.keys()) {
+              if (k <= bestSeq) vehicleBufferRef.current.delete(k)
+            }
+          }
+          recomputeLayout()
+        }}
       />
       <canvas
         ref={canvasRef}
@@ -280,12 +361,10 @@ export function CameraStream({ cameraId, vehicles, frameSize, lineA, lineB, line
       {maxSpeedKmh != null && (
         <div className="absolute top-2 right-2 pointer-events-none select-none flex flex-col items-center">
           <svg width="54" height="54" viewBox="0 0 54 54" xmlns="http://www.w3.org/2000/svg"
+            overflow="visible"
             style={{ filter: 'drop-shadow(0 2px 6px rgba(0,0,0,0.7))' }}>
-            {/* White fill */}
-            <circle cx="27" cy="27" r="27" fill="white" />
-            {/* Red border ring */}
-            <circle cx="27" cy="27" r="27" fill="none" stroke="#cc0000" strokeWidth="7" />
-            {/* Speed number */}
+            <circle cx="27" cy="27" r="23" fill="white" />
+            <circle cx="27" cy="27" r="23" fill="none" stroke="#cc0000" strokeWidth="7" />
             <text
               x="27" y="27"
               dominantBaseline="central"

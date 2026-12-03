@@ -1,0 +1,5 @@
+# Link-preview bots may fetch the home page and its share image; nothing else.
+User-agent: *
+Allow: /$
+Allow: /og.png
+Disallow: /

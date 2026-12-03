@@ -2,6 +2,8 @@ import { db } from './db'
 import { extractStreamUrl } from './stream/extractor'
 import { MJPEGStreamer } from './stream/mjpeg-streamer'
 import { evictCameraFrame } from './socket/server'
+import { DEFAULT_TRACKER_CONFIG, type TrackerConfig } from './ai/tracker'
+import { wantsDetection } from './detect-scope'
 
 // Hard cap — each camera spawns an OS thread (AI worker) and a ffmpeg process.
 // Beyond this number, resource contention (CoreML, network, memory) outweighs benefit.
@@ -50,7 +52,8 @@ export class CameraWorkerManager {
     if (this.syncing) return
     this.syncing = true
     try {
-      const cameras = await db.camera.findMany({ where: { active: true } })
+      const cameras = (await db.camera.findMany({ where: { active: true } }))
+        .filter((c) => wantsDetection(c, process.env))
       const activeIds = new Set(cameras.map((c) => c.id))
 
       // Tear down streamers for cameras that were removed or deactivated
@@ -73,11 +76,12 @@ export class CameraWorkerManager {
       for (const camera of cameras) {
         const inInitQueue = this.initQueue.some(q => q.cameraId === camera.id)
         if (!streamers.has(camera.id) && !this.retryTimers.has(camera.id) && !this.starting.has(camera.id) && !inInitQueue) {
-          this.startWorker(camera.id, camera.streamUrl)
+          void this.startWorker(camera.id, camera.streamUrl)
         }
       }
 
-      console.log(`[camera-manager] active: ${streamers.size} running, ${this.starting.size} starting, ${this.initSlots} init slots used`)
+    } catch (err) {
+      console.error('[camera-manager] syncWorkers error:', err)
     } finally {
       this.syncing = false
     }
@@ -101,6 +105,10 @@ export class CameraWorkerManager {
     try {
       const camera = await db.camera.findUniqueOrThrow({ where: { id: cameraId } })
       const streamUrl = await extractStreamUrl(pageUrl)
+      const trackingConfig: TrackerConfig = {
+        ...DEFAULT_TRACKER_CONFIG,
+        ...(camera.trackingConfig as Partial<TrackerConfig> | null ?? {}),
+      }
 
       const streamer = new MJPEGStreamer(
         cameraId,
@@ -111,6 +119,13 @@ export class CameraWorkerManager {
         (camera.homographyMatrix as number[] | null) ?? [],
         (camera.countingLineAPoints as number[] | null) ?? [],
         (camera.countingLineBPoints as number[] | null) ?? [],
+        camera.trapSpeedEnabled,
+        trackingConfig,
+        camera.calibrationWidth,
+        camera.calibrationHeight,
+        camera.location,
+        (camera.directionZones as Array<{ polygon: number[]; arrow: number[] }> | null) ?? [],
+        camera.displaySlot,
       )
       await streamer.init()
       streamer.start()

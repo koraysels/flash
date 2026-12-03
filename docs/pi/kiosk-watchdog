@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# kiosk-watchdog - restart Chromium when this Pi's kiosk page stops reporting.
+#
+# A crashed renderer leaves Chromium running with a sad-face page, so the
+# kiosk.sh restart loop never fires. Every minute (cron) this asks the server
+# whether this slot's page is alive. Two misses in a row, while the server is
+# up and at least one other Pi is alive (so a server restart or a network
+# outage does not count), kill Chromium; kiosk.sh starts it again.
+#
+#   crontab: * * * * * $HOME/FLASH/kiosk-watchdog >> /tmp/kiosk-watchdog.log 2>&1
+set -u
+URL="${KIOSK_HEALTH_URL:-https://flash.cursorpointer.be/api/health}"
+SLOT="$(hostname | tr '[:lower:]' '[:upper:]')"
+STATE=/tmp/kiosk-watchdog.misses
+
+health="$(curl -fsS -m 10 "$URL")" || { echo "$(date +%T) server unreachable, skip"; exit 0; }
+verdict="$(printf '%s' "$health" | python3 -c '
+import json, sys
+slot = sys.argv[1]
+pis = json.load(sys.stdin).get("pis", [])
+me = [p for p in pis if p.get("slot") == slot]
+others = [p for p in pis if p.get("slot") != slot]
+if not me: print("unknown")
+elif me[0].get("pageAlive"): print("alive")
+elif any(p.get("pageAlive") for p in others): print("dead")
+else: print("all-down")
+' "$SLOT")"
+
+case "$verdict" in
+  alive|unknown|all-down) echo 0 > "$STATE"; exit 0 ;;
+esac
+
+misses=$(( $(cat "$STATE" 2>/dev/null || echo 0) + 1 ))
+echo "$misses" > "$STATE"
+echo "$(date +%T) $SLOT page not alive ($misses)"
+if [ "$misses" -ge 2 ]; then
+  echo "$(date +%T) restarting Chromium"
+  pkill -o chromium
+  echo 0 > "$STATE"
+fi

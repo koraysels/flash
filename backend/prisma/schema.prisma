@@ -6,6 +6,8 @@ generator client {
 datasource db {
   provider = "postgresql"
   url      = env("DATABASE_URL")
+  // NOTE: directUrl removed — the non-pooled migrate hung on the advisory lock and
+  // crash-looped the app. Migrations applied manually instead (see DEPLOY notes).
 }
 
 enum Direction {
@@ -22,10 +24,17 @@ model Camera {
   maxSpeedKmh       Int?
   homographyMatrix  Float[]
   calibrationPoints Json?
+  calibrationWidth  Int?     // frame dims at calibration time — homography is rescaled if the stream resolution differs
+  calibrationHeight Int?
   countingLineA     Float     @default(0.4)
   countingLineB     Float     @default(0.6)
   countingLineAPoints Float[] // [x1,y1,x2,y2] normalised 0-1; overrides countingLineA if length==4
   countingLineBPoints Float[] // same for line B
+  trapSpeedEnabled    Boolean  @default(false)
+  trackingConfig      Json?
+  displaySlot         String?  @unique   // fixed kiosk slot (FLASH-PI-01/02/03) this camera is shown on
+  roiPolygon          Float[]  // road ROI: flattened normalised [x1,y1,x2,y2,...]; detections whose ground point is outside are dropped. Empty = no mask.
+  directionZones      Json?    // [{polygon:[x1,y1,...], arrow:[ax1,ay1,ax2,ay2]}] normalised; per-lane fixed heading prior + same-zone association. Also acts as ROI when set.
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 
@@ -56,4 +65,33 @@ model DailyCount {
   speeders     Int      @default(0)
 
   @@unique([cameraId, date])
+}
+
+// Strobe settings managed from the web app. Single row (id = 1); no row = defaults.
+model FlashSettings {
+  id            Int      @id @default(1)
+  flashSpeed    Int
+  flashLevel    Int
+  flashDuration Float
+  cooldown      Float
+  dedupWindow   Float
+  hlsLatency    Float
+  // Off = the strobe ignores speed events (lamp stays dark); tickets are separate.
+  flashEnabled   Boolean @default(true)
+  // Paper tickets: while ticketsEnabled, every event over the limit carries a crop.
+  // ticketMinOver is unused (every flash prints); the column stays to avoid a migration.
+  ticketsEnabled Boolean @default(false)
+  ticketMinOver  Int     @default(0)
+  updatedAt     DateTime @updatedAt
+}
+
+// Every speeder's ticket (photo + data) for the Tickets page; pruned to the newest.
+model Ticket {
+  id        Int      @id @default(autoincrement())
+  cameraId  String
+  createdAt DateTime @default(now())
+  data      Json
+  jpeg      Bytes
+
+  @@index([createdAt])
 }

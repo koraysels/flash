@@ -1,74 +1,54 @@
-import { useParams } from 'react-router-dom'
 import { useEffect, useState } from 'react'
-import { CameraStream } from '../components/CameraStream'
-import { CounterDisplay } from '../components/CounterDisplay'
-import { SpeedDisplay } from '../components/SpeedDisplay'
-import { getCameras, type Camera } from '../lib/api'
-import { useCameraFeed } from '../hooks/useCameraFeed'
+import { useParams } from 'react-router-dom'
+import { resolveDisplay } from '../lib/api'
+import { AnnotatedFullscreen } from '../components/AnnotatedFullscreen'
+import { socket } from '../lib/socket'
 
-function PiDisplayInner({ camera }: { camera: Camera }) {
-  const { counts, avgSpeedKmh, aiFps, videoFps, vehicles, frameSize, active } = useCameraFeed(camera.id)
-
-  return (
-    <div className="h-screen bg-black flex flex-col p-4">
-      <div className="flex justify-between items-center mb-3">
-        <div>
-          <h1 className="text-white text-2xl font-bold">{camera.name}</h1>
-          <p className="text-gray-400 text-sm">{camera.location}</p>
-        </div>
-        <div className="flex items-center gap-3">
-          {active && (
-            <div className="flex items-center gap-2 text-xs text-gray-400">
-              <span className="tabular-nums">{videoFps} fps video</span>
-              <span className="text-gray-600">·</span>
-              <span className="tabular-nums text-green-400">{aiFps} fps AI</span>
-            </div>
-          )}
-          <SpeedDisplay speedKmh={avgSpeedKmh} maxSpeedKmh={camera.maxSpeedKmh} />
-        </div>
-      </div>
-      <div className="flex-1">
-        <CameraStream
-          cameraId={camera.id}
-          vehicles={vehicles}
-          frameSize={frameSize}
-          lineA={camera.countingLineA}
-          lineB={camera.countingLineB}
-          lineAPoints={camera.countingLineAPoints}
-          lineBPoints={camera.countingLineBPoints}
-          maxSpeedKmh={camera.maxSpeedKmh}
-          className="w-full h-full rounded-xl"
-        />
-      </div>
-      <div className="mt-3">
-        <CounterDisplay counts={counts} maxSpeedKmh={camera.maxSpeedKmh} />
-      </div>
-    </div>
-  )
-}
-
+/** Assignable Pi kiosk: /display/:slug where slug is a fixed slot (FLASH-PI-01/02/03).
+ *  Resolves to whichever camera is assigned and re-polls so reassigning in the
+ *  dashboard switches the Pi without touching it. */
 export default function PiDisplay() {
-  const { cameraId } = useParams<{ cameraId: string }>()
-  const [camera, setCamera] = useState<Camera | null>(null)
+  const { slug } = useParams<{ slug: string }>()
+  const [cameraId, setCameraId] = useState<string | null>(null)
+  const [error, setError] = useState(false)
 
   useEffect(() => {
-    if (!cameraId) return
+    if (!slug) return
     let cancelled = false
-    getCameras().then((cams) => {
-      if (cancelled) return
-      const cam = cams.find((c) => c.id === cameraId)
-      if (cam) setCamera(cam)
-    })
-    return () => { cancelled = true }
-  }, [cameraId])
+    const resolve = () =>
+      resolveDisplay(slug)
+        .then((id) => { if (!cancelled) { setCameraId((prev) => (prev === id ? prev : id)); setError(false) } })
+        .catch(() => { if (!cancelled) setError(true) })
+    resolve()
+    const t = setInterval(resolve, 15_000)
+    return () => { cancelled = true; clearInterval(t) }
+  }, [slug])
 
-  if (!camera) {
-    return (
-      <div className="h-screen bg-black flex items-center justify-center text-gray-500">
-        Loading...
-      </div>
-    )
-  }
+  // Heartbeat so the dashboard knows this kiosk page is alive + rendering, and
+  // listen for a remote reload command.
+  useEffect(() => {
+    if (!slug) return
+    const hello = () => socket.emit('kiosk-hello', slug)
+    hello()
+    const t = setInterval(hello, 10_000)
+    const onReload = () => window.location.reload()
+    socket.on('connect', hello)
+    socket.on('kiosk-reload', onReload)
+    return () => {
+      clearInterval(t)
+      socket.off('connect', hello)
+      socket.off('kiosk-reload', onReload)
+    }
+  }, [slug])
 
-  return <PiDisplayInner camera={camera} />
+  return (
+    <div className="fixed inset-0 bg-black">
+      {error && !cameraId && (
+        <div className="absolute inset-0 flex items-center justify-center text-stone-500 text-sm uppercase tracking-widest">
+          No camera assigned to "{slug}"
+        </div>
+      )}
+      <AnnotatedFullscreen cameraId={cameraId} fit="fill" />
+    </div>
+  )
 }

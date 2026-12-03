@@ -4,34 +4,106 @@ services:
       context: .
       dockerfile: backend/Dockerfile
     restart: unless-stopped
-    env_file:
-      - ./backend/.env
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      # Self-hosted postgres on the flash docker network (migrated off Neon).
+      DATABASE_URL: "postgresql://flash:bf2b55990918f3eb8509991fa5bb3756018a109944c2324b@db:5432/flash?sslmode=disable"
+      DIRECT_URL: "postgresql://flash:bf2b55990918f3eb8509991fa5bb3756018a109944c2324b@db:5432/flash?sslmode=disable"
+      FLASH_TRACK_DEBUG: ${FLASH_TRACK_DEBUG:-0}
+      PORT: ${PORT:-3001}
+      NODE_ENV: ${NODE_ENV:-production}
+      FLASH_PIN: ${FLASH_PIN}
+      # Dashboard password; when set it replaces FLASH_PIN.
+      FLASH_PASSWORD: ${FLASH_PASSWORD:-}
+      JWT_SECRET: ${JWT_SECRET}
+      # MQTT speed-event publisher (broker = flash-mqtt on the tailnet)
+      MQTT_HOST: ${MQTT_HOST:-100.71.177.9}
+      MQTT_PORT: ${MQTT_PORT:-1883}
+      MQTT_USER: ${MQTT_USER:-flash}
+      MQTT_PASS: ${MQTT_PASS:-}
+      MQTT_TOPIC: ${MQTT_TOPIC:-krocky/speed}
+      MQTT_SPEED_FLOOR: ${MQTT_SPEED_FLOOR:-0}
+      # Attach a vehicle crop to speed events (flash-ticket-printer consumes it)
+      FLASH_SNAPSHOT: ${FLASH_SNAPSHOT:-0}
+      HLS_LATENCY_S: ${HLS_LATENCY_S:-8}
+      # Detection model: traffic_detector (custom, default) | yolov8s | yolov8m
+      FLASH_MODEL: ${FLASH_MODEL:-traffic_detector}
+      # Picture quality (unset = today). See backend/src/stream/quality.ts.
+      FLASH_INGEST_QV: ${FLASH_INGEST_QV:-4}
+      FLASH_KIOSK_HEIGHT: ${FLASH_KIOSK_HEIGHT:-480}
+      FLASH_KIOSK_BITRATE: ${FLASH_KIOSK_BITRATE:-1200k}
+      # 1 = YOLO at source resolution; needs a dynamic model (FLASH_MODEL=yolov8s_native).
+      FLASH_YOLO_NATIVE: ${FLASH_YOLO_NATIVE:-0}
+      # AI restoration before YOLO: on/off, camera ids or "all", denoise 0-1.
+      FLASH_ENHANCE: ${FLASH_ENHANCE:-off}
+      FLASH_ENHANCE_CAMERAS: ${FLASH_ENHANCE_CAMERAS:-}
+      FLASH_ENHANCE_DENOISE: ${FLASH_ENHANCE_DENOISE:-0.5}
+      # 1 = per-stage AI timing (decode/enhance/infer) in the log every 50 frames.
+      FLASH_AI_TIMING: ${FLASH_AI_TIMING:-}
+      # Per-camera ingest fixes: camera ids (comma) or all.
+      FLASH_DEINTERLACE_CAMERAS: ${FLASH_DEINTERLACE_CAMERAS:-}
+      FLASH_DEHAZE_CAMERAS: ${FLASH_DEHAZE_CAMERAS:-}
+      # 1 = detection on every active camera; default only cameras on a Pi screen.
+      FLASH_DETECT_ALL: ${FLASH_DETECT_ALL:-0}
+      # Pi kiosk hosts (user@ip) — used for the dashboard reachability probe
+      SSH_PI_01: ${SSH_PI_01:-}
+      SSH_PI_02: ${SSH_PI_02:-}
+      SSH_PI_03: ${SSH_PI_03:-}
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    volumes:
+      - flash_models:/app/backend/models
+      # Last-frame preview cache: one overwritten JPEG per camera, so size is
+      # bounded by camera count (≈100 KB each) and never grows over time.
+      - flash_snapshots:/app/backend/data/snapshots
     networks:
-      - flash                 # internal only — never exposed to host or Traefik
+      - flash
+
+  db:
+    image: public.ecr.aws/docker/library/postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: flash
+      POSTGRES_PASSWORD: bf2b55990918f3eb8509991fa5bb3756018a109944c2324b
+      POSTGRES_DB: flash
+    volumes:
+      - flash_pgdata:/var/lib/postgresql/data
+    networks:
+      - flash
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U flash -d flash"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
 
   frontend:
     build:
       context: .
       dockerfile: frontend/Dockerfile
       args:
-        VITE_GOOGLE_MAPS_API_KEY: ${VITE_GOOGLE_MAPS_API_KEY:-}
+        # Vite needs the VITE_ prefix at build time; the stack .env stores it as
+        # GOOGLE_MAPS_API_KEY, so fall back to that name.
+        VITE_GOOGLE_MAPS_API_KEY: ${VITE_GOOGLE_MAPS_API_KEY:-${GOOGLE_MAPS_API_KEY:-}}
     restart: unless-stopped
     depends_on:
       - backend
+    ports:
+      - "${FLASH_PORT:-8080}:80"
     networks:
-      - flash                 # talks to backend
-      - traefik               # reachable by the shared Traefik instance
-    labels:
-      - traefik.enable=true
-      - traefik.docker.network=traefik
-      - traefik.http.routers.flash.rule=Host(`${FLASH_DOMAIN}`)
-      - traefik.http.routers.flash.entrypoints=websecure
-      - traefik.http.routers.flash.tls.certresolver=letsencrypt
-      - traefik.http.services.flash.loadbalancer.server.port=80
+      - flash
 
 networks:
   flash:
     driver: bridge
-  traefik:
-    external: true            # created by the shared Traefik stack
-    name: traefik
+
+volumes:
+  flash_models:
+  flash_snapshots:
+  flash_pgdata:

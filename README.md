@@ -5,10 +5,11 @@ Flash monitors road traffic from live camera streams. It detects vehicles using 
 ## What it does
 
 - **Pulls live HLS streams** from traffic cameras (supports verkeerscentrum.be and any direct HLS/RTSP URL)
-- **Detects vehicles** using YOLOv8n — cars, trucks, buses, motorcycles
+- **Detects vehicles** with a YOLO model on the GPU (`FLASH_MODEL`) — cars, vans, trucks
 - **Counts direction** — how many vehicles crossed from line A to line B vs B to A
 - **Measures speed** — requires a one-time calibration step that maps camera pixels to real-world metres
-- **Flags speeders** — alerts when a vehicle exceeds your configured speed limit
+- **Flags speeders** — fires a strobe lamp, prints a paper ticket and adds a ticket to the public roll
+- **Pi kiosks** — three Raspberry Pi screens show the annotated stream of their camera
 - **Live dashboard** — shows the video stream and AI-annotated view side by side
 
 ---
@@ -128,75 +129,210 @@ Each camera card shows:
 
 ## Architecture
 
+Three repos work together. This one is the brain. The two others run on a
+Raspberry Pi and only listen to MQTT.
+
+| Repo | Runs on | Does |
+|---|---|---|
+| `flash` (this one) | GPU box (RTX 4090, Docker via Komodo) | ingest, AI, website, kiosk streams, MQTT publisher |
+| `flash-artnet` (`flash-artnet-python`) | FLASH-PI-02 | strobe lamp over Art-Net, `fleet.py` to manage all Pis |
+| `flash-ticket-printer` | FLASH-PI-02 | thermal ticket printer on USB |
+
+### System
+
+```mermaid
+flowchart LR
+  subgraph src[verkeerscentrum.be]
+    CAM[(HLS camera streams<br/>SD 704/720x576, 25 fps<br/>Leonard 640x360, 15 fps)]
+  end
+
+  subgraph box[GPU box · Docker stack 'flash']
+    ING[Ingest per camera<br/>ffmpeg → JPEG frames<br/>stall watchdog 30 s]
+    AI[AI worker thread<br/>YOLO ONNX on CUDA<br/>track · count · speed<br/>best ticket photo]
+    ENC[Annotated encoder<br/>NVENC H.264 → HLS<br/>boxes drawn in]
+    API[Fastify API + Socket.io<br/>nginx in front]
+    DB[(Postgres<br/>cameras · daily counts<br/>tickets · settings)]
+    PUB[MQTT publisher]
+  end
+
+  subgraph broker[MQTT broker 100.71.177.9]
+    T1[[krocky/speed]]
+    T2[[krocky/ticket]]
+    T3[[flash/settings<br/>retained]]
+    T4[[flash/fired]]
+  end
+
+  subgraph pi2[FLASH-PI-02]
+    STR[strobe.service<br/>Art-Net → BOTEX lamp]
+    PRN[flash-ticket-printer<br/>USB thermal 80 mm]
+  end
+
+  subgraph kiosks[FLASH-PI-01/02/03]
+    K[Chromium kiosk<br/>loader → /display/FLASH-PI-0X]
+  end
+
+  WEB[Browser<br/>/ = public ticket roll<br/>/admin = dashboard]
+
+  CAM --> ING --> AI --> ENC --> API
+  AI --> DB
+  AI --> PUB
+  PUB --> T1 & T2 & T3
+  T1 --> STR
+  T3 --> STR
+  STR --> T4
+  T2 --> PRN
+  T4 --> PRN
+  T4 --> API
+  API --> K
+  API --> WEB
+  DB --> API
 ```
-┌─────────────────────────────────────────────────────────────┐
-│  Browser                                                      │
-│  ┌──────────────┐  ┌──────────────────────────────────────┐ │
-│  │ React + Vite  │  │ HLS.js player                        │ │
-│  │ Dashboard     │  │ (raw smooth stream)                   │ │
-│  │ Socket.io     │  └──────────────────────────────────────┘ │
-│  │ (AI frames,   │                                            │
-│  │  counts)      │                                            │
-│  └──────────────┘                                             │
-└────────────────┬──────────────────────────────────────────────┘
-                 │ HTTP + WebSocket
-┌────────────────▼──────────────────────────────────────────────┐
-│  Fastify backend                                               │
-│  ┌─────────────────┐  ┌─────────────────┐  ┌──────────────┐ │
-│  │ HLS proxy        │  │ Camera workers   │  │ Socket.io    │ │
-│  │ /api/cameras/    │  │ ffmpeg → JPEG    │  │ per-camera   │ │
-│  │ :id/hls/*        │  │ frames @ 2fps    │  │ rooms        │ │
-│  └─────────────────┘  └────────┬─────────┘  └──────────────┘ │
-│                                 │                               │
-│                        ┌────────▼─────────┐                   │
-│                        │  AI Pipeline      │                   │
-│                        │  YOLOv8n ONNX     │                   │
-│                        │  → detect         │                   │
-│                        │  → track (IoU +   │                   │
-│                        │     prediction)   │                   │
-│                        │  → count (A↔B)    │                   │
-│                        │  → speed (m/s →   │                   │
-│                        │     km/h)         │                   │
-│                        └────────┬─────────┘                   │
-│                                 │                               │
-│                        ┌────────▼─────────┐                   │
-│                        │  PostgreSQL       │                   │
-│                        │  (Prisma ORM)     │                   │
-│                        └──────────────────┘                   │
-└────────────────────────────────────────────────────────────────┘
+
+### One speeder, from camera to paper
+
+The kiosk screens run about `hlsLatency` seconds (default 8) behind real time,
+because HLS buffers. Everything that the public sees (lamp, paper, live
+ticket on the website) is lined up with **the screen**, not with the moment
+the AI measured the speed.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant AI as AI worker (box)
+  participant BE as Backend (box)
+  participant MQ as MQTT broker
+  participant ST as Strobe (Pi 2)
+  participant PR as Printer (Pi 2)
+  participant WB as Website / ticket roll
+
+  AI->>BE: speed confident for track (ts)
+  BE->>MQ: krocky/speed {feed, trackId, speedKmh, maxSpeedKmh, ts, hls_latency_s}
+  MQ->>ST: speed event
+  Note over ST: over the limit? dedup per (feed, trackId)?<br/>schedule fire_at = ts + hls_latency_s
+  AI->>BE: best photo of that car (track ends)
+  BE->>BE: crop + save Ticket row (DB)
+  BE->>MQ: krocky/ticket {... + snapshot} (only if Tickets = Aan)
+  MQ->>PR: ticket, rendered right away and HELD
+  Note over BE: live ticket HELD until flash/fired<br/>or fire_at + 3 s
+  ST->>ST: fire_at reached, cooldown check
+  ST->>MQ: flash/fired {feed, trackId, lamp}
+  Note over ST: lamp lights only if Flits = Aan
+  MQ->>PR: fired → print the held ticket now
+  MQ->>BE: fired → release live ticket
+  BE->>WB: socket: new ticket (same moment)
 ```
+
+### The rules
+
+**Speeder.** `speedKmh > maxSpeedKmh` of that camera. A camera without a
+limit (not calibrated) never flashes and never makes a ticket.
+
+**Strobe (`flash-artnet/strobe_service.py`).**
+1. Ignore the event if the speed is not over the limit.
+2. Ignore the same `(feed, trackId)` again within `dedupWindow` seconds.
+3. Schedule the flash at `ts + hls_latency_s`, so it hits when the car is on screen.
+4. At that moment, skip it if the last flash was less than `cooldown` seconds ago.
+   This is the photosensitivity guard (< 3 flashes/s); the Pi enforces the
+   limits itself, whatever the website sends.
+5. Publish `flash/fired`. Light the lamp only if `flashEnabled`.
+
+**Printer (`flash-ticket-printer`).** Prints one ticket per `flash/fired`
+that has a ticket waiting. A ticket whose flash never comes (cooldown skip)
+is dropped after `PRINT_HOLD_S` (60 s). Also capped at `PRINT_MAX_PER_MIN`.
+`PRINT_ON_FLASH=0` brings back print-on-arrival.
+
+**Website ticket roll (`/`).** Every speeder gets a virtual ticket, always,
+whatever the switches say. It is stored at once and pushed live on
+`flash/fired`, or 3 s after the flash was due if no flash comes.
+
+### Switches (admin → Strobo & tickets)
+
+Both switches travel to the Pi in the retained `flash/settings` message; the
+strobe confirms with `flash/settings/applied` (shown as "Toegepast door Pi 2").
+
+| Flits | Tickets printen | Lamp | Paper | Website roll |
+|---|---|---|---|---|
+| Aan | Aan | yes | yes, with the flash | yes, with the flash |
+| Aan | Uit | yes | no | yes, with the flash |
+| Uit | Aan | no | yes, at the moment the flash would be | yes, same moment |
+| Uit | Uit | no | no | yes, same moment |
+
+### MQTT topics
+
+| Topic | From → to | Retained | Payload |
+|---|---|---|---|
+| `krocky/speed` | backend → strobe | no | speed event, see `docs/mqtt-speed-format.md` |
+| `krocky/ticket` | backend → printer | no | speed event + `snapshot` (base64 JPEG crop) |
+| `flash/settings` | backend → strobe | yes | `{rev, flashSpeed, flashLevel, flashDuration, cooldown, dedupWindow, flashEnabled}` |
+| `flash/settings/applied` | strobe → backend | yes | `{rev, ok, appliedAt}` |
+| `flash/fired` | strobe → printer, backend | no | `{feed, trackId, speedKmh, at, lamp}` |
+
+### The Pis
+
+| Pi | Tailscale IP | Roles | Kiosk shows |
+|---|---|---|---|
+| FLASH-PI-01 | 100.74.132.2 | kiosk | slot camera set in the dashboard |
+| FLASH-PI-02 | 100.88.211.89 | kiosk, strobe, ticket-printer | idem |
+| FLASH-PI-03 | 100.110.131.31 | kiosk | idem |
+
+Manage them from `flash-artnet-python`: `uv run fleet.py status`,
+`uv run fleet.py deploy strobe`, `uv run fleet.py deploy ticket-printer`.
+The kiosk (`~/FLASH/flash-kiosk/deploy/kiosk.sh`) is not deployed by fleet;
+Pi 3 has a local fix in it.
+
+**Kiosk path.** Chromium opens a local loader
+(`http://127.0.0.1:8099/loader.html`) that shows black until the site is
+reachable, then loads `/display/FLASH-PI-0X` in an iframe. That page plays the
+annotated HLS stream of the camera assigned to the slot. The dashboard
+"Systeemstatus" shows per Pi whether the page is alive (heartbeat) and
+streaming (segment fetches).
+
+**Black screens after a reboot.** nginx serves `index.html` with
+`Cache-Control: no-cache` and returns 404 for a missing `/assets/` file, so a
+kiosk can no longer start an old build. If a screen is black while the Pi is
+online anyway: kill `kiosk.sh` and Chromium, `rm -rf ~/.cache/chromium`, start
+`kiosk.sh` again (or reboot).
+
+### Rolling back
+
+- Restore tags on `main`: `stable-2026-12-02-pre-enhance` is the last
+  known-good state before the frame-enhancement work. Redeploy a tag from
+  Komodo, or `git revert` and push (`main` auto-deploys).
+- Detection model: `FLASH_MODEL` in the Komodo stack env.
+- Printer timing: `PRINT_ON_FLASH=0` in the printer's `.env`.
+- Lamp: the Flits switch. Tickets: the Tickets switch.
 
 ### Key files
 
 ```
 backend/src/
-  index.ts              — Fastify server setup + Socket.io init
-  camera-worker.ts      — Manages one ffmpeg+pipeline per active camera
+  index.ts                 Fastify + Socket.io + MQTT startup
   stream/
-    extractor.ts        — Resolves any URL to a playable HLS/RTSP stream
-    capturer.ts         — ffmpeg → JPEG frame stream (2fps)
+    mjpeg-streamer.ts      per camera: ffmpeg ingest, stall watchdog, worker, events, tickets
+    ai-worker.ts           worker thread: decode → YOLO → track → count → speed → annotate
+    annotated-encoder.ts   annotated frames → NVENC H.264 → HLS for the kiosks
+    snapshot.ts            ticket photo crop
+    extractor.ts           verkeerscentrum player URL → HLS URL
   ai/
-    detector.ts         — YOLOv8n ONNX inference
-    tracker.ts          — IoU + motion-prediction tracker, EMA box smoothing
-    pipeline.ts         — Orchestrates detect → track → count → annotate
-    annotator.ts        — Draws bounding boxes and counting lines on frames
-  analysis/
-    homography.ts       — Pixel ↔ world coordinate mapping
-    counter.ts          — Counts direction crossings (A→B / B→A)
-    speed.ts            — Median-based speed from world-position history
-  routes/
-    cameras.ts          — REST CRUD + HLS proxy + calibration endpoint
+    detector.ts            YOLO ONNX (CUDA, CPU fallback)
+    models.ts              FLASH_MODEL registry
+    tracker.ts             Kalman tracker
+  analysis/                homography, counting lines, speed, trap speed (A→B)
+  mqtt/publisher.ts        shared MQTT client, krocky/speed + krocky/ticket
+  flash/                   strobe settings + switches (DB → flash/settings)
+  tickets/
+    store.ts               ticket rows, live push to the roll
+    timing.ts              hold live tickets until flash/fired
+  routes/cameras.ts        REST, HLS proxy, health, daily history
 
-frontend/src/
-  pages/
-    Dashboard.tsx       — Live camera grid with toggle between HLS and AI view
-    CameraCalibrate.tsx — Homography calibration with map + snapshot picker
-    Cameras.tsx         — Camera management (add/edit/delete)
-  components/
-    HlsPlayer.tsx       — HLS.js video player with buffering and retry logic
-    LiveFeed.tsx        — Canvas-based annotated frame display (socket.io)
-  hooks/
-    useCameraFeed.ts    — Socket.io subscription for frames + counts
+frontend/src/pages/
+  Tickets.tsx              public ticket roll on /
+  Dashboard.tsx            /admin overview + Systeemstatus
+  Flash.tsx                /admin/flash: Strobo & tickets
+  History.tsx              /admin/history
+  PiDisplay.tsx            /display/:slug, the kiosk page
+  CameraCalibrate.tsx      homography + counting lines
+frontend/nginx.conf        SPA + API proxy + cache headers
 ```
 
 ---
@@ -210,6 +346,175 @@ docker compose up --build
 Set environment variables in `backend/.env`. The frontend Dockerfile builds a static bundle served by nginx.
 
 The model is downloaded automatically during the Docker build.
+
+---
+
+## Deploying with Komodo (NVIDIA GPU server)
+
+Flash ships with a Docker Compose setup designed for Komodo + Traefik. The backend runs ONNX inference via the CUDA execution provider; it falls back to CPU if no GPU is present.
+
+### Prerequisites on the target server
+
+**1. NVIDIA Container Toolkit**
+
+```bash
+curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey | sudo gpg --dearmor -o /usr/share/keyrings/nvidia-container-toolkit-keyring.gpg
+curl -s -L https://nvidia.github.io/libnvidia-container/stable/deb/nvidia-container-toolkit.list | \
+  sed 's#deb https://#deb [signed-by=/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg] https://#g' | \
+  sudo tee /etc/apt/sources.list.d/nvidia-container-toolkit.list
+sudo apt-get update && sudo apt-get install -y nvidia-container-toolkit
+sudo nvidia-ctk runtime configure --runtime=docker
+sudo systemctl restart docker
+```
+
+On WSL2, also generate CDI specs after installing the toolkit:
+
+```bash
+sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml
+```
+
+Verify GPU passthrough works:
+
+```bash
+docker run --rm --gpus all nvidia/cuda:12.8.0-base-ubuntu22.04 nvidia-smi
+```
+
+### Accessing Flash via Tailscale
+
+With the default compose setup Flash binds to port 80 on the host. Once deployed, open `http://<ryzen-tailscale-ip>` from any device on your Tailscale network.
+
+To use a different port set `FLASH_PORT` in the Stack environment, e.g. `FLASH_PORT=3000`.
+
+### Setting up Komodo
+
+**1. Run Komodo Core** (the management UI — can be on the same server)
+
+```yaml
+# ~/komodo/compose.yaml
+services:
+  komodo:
+    image: ghcr.io/moghtech/komodo/core:latest
+    restart: unless-stopped
+    depends_on:
+      - mongo
+    ports:
+      - 9120:9120
+    env_file: ./core.env
+    volumes:
+      - repo-cache:/repo-cache
+
+  mongo:
+    image: mongo
+    restart: unless-stopped
+    volumes:
+      - mongo-data:/data/db
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: admin
+      MONGO_INITDB_ROOT_PASSWORD: changeme
+
+volumes:
+  repo-cache:
+  mongo-data:
+```
+
+```
+# ~/komodo/core.env
+KOMODO_DATABASE_ADDRESS=mongodb://admin:changeme@mongo:27017
+KOMODO_PASSKEY=pick-a-strong-passkey
+KOMODO_JWT_SECRET=pick-a-jwt-secret
+```
+
+```bash
+cd ~/komodo && docker compose up -d
+```
+
+Open `http://<server-ip>:9120` and create your admin account.
+
+**2. Run Komodo Periphery** on each managed server
+
+```yaml
+# ~/komodo-periphery/compose.yaml
+services:
+  periphery:
+    image: ghcr.io/moghtech/komodo/periphery:latest
+    restart: unless-stopped
+    ports:
+      - 8120:8120
+    env_file: ./periphery.env
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /proc:/proc
+      - stacks:/stacks
+
+volumes:
+  stacks:
+```
+
+```
+# ~/komodo-periphery/periphery.env
+PERIPHERY_PASSKEY=same-passkey-as-core
+PERIPHERY_ROOT_DIRECTORY=/stacks
+```
+
+```bash
+cd ~/komodo-periphery && docker compose up -d
+```
+
+### Deploying Flash as a Komodo Stack
+
+1. In the Komodo UI go to **Servers** → **New Server**, set address to `http://<server-ip>:8120` and the passkey.
+2. Go to **Stacks** → **New Stack** and configure:
+   - **Server**: the server you just added
+   - **Repo**: this repository's URL
+   - **Branch**: `main`
+   - **Compose file path**: `docker-compose.yml`
+3. Under **Environment** add:
+   ```
+   DATABASE_URL=postgresql://user:pass@host/dbname
+   FLASH_DOMAIN=flash.yourdomain.com
+   NODE_ENV=production
+   VITE_GOOGLE_MAPS_API_KEY=        # optional
+   ```
+4. Click **Deploy**. Komodo clones the repo, builds both images on the server, and starts the stack.
+
+The backend image is built from `nvidia/cuda:12.8.0-cudnn-runtime-ubuntu22.04` and uses the CUDA execution provider for ONNX inference. GPU utilisation should be visible in `nvidia-smi` while a camera is active.
+
+### Automatic deploys on push
+
+Komodo can redeploy the stack automatically whenever you push to `main`.
+
+**1. Enable webhook in Komodo**
+
+In the Stack settings, open the **Webhooks** tab. Komodo shows you a generated URL in this format:
+
+```
+https://<komodo-core-url>/listener/github/<stack-id>?secret=<webhook-secret>
+```
+
+Copy that URL and the secret.
+
+**2. Add the webhook in GitHub**
+
+Go to your repo → **Settings** → **Webhooks** → **Add webhook**:
+
+| Field | Value |
+|---|---|
+| Payload URL | the URL from Komodo |
+| Content type | `application/json` |
+| Secret | the secret from Komodo |
+| Events | Just the **push** event |
+
+**3. Enable auto-redeploy on the Stack**
+
+In the Stack settings, turn on **Auto redeploy**. Komodo will trigger a `docker compose up --build --pull` on every push to the configured branch.
+
+**What happens on each push:**
+1. GitHub sends a webhook to Komodo Core (on the VPS)
+2. Komodo Core instructs the Periphery on the Ryzen machine
+3. Periphery pulls the latest commit, rebuilds both images, and restarts the stack
+4. Logs are visible live in the Komodo UI under the Stack's **Logs** tab
+
+**Tip:** if a deploy breaks the app, the **Stack** page has a one-click **Redeploy** that lets you pick any previous commit to roll back to.
 
 ---
 
