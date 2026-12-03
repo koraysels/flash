@@ -13,7 +13,7 @@ const [cmd, a, b] = process.argv.slice(2)
 if (cmd === 'record') {
   const minutes = Number(a)
   const samples: SpeedSample[] = []
-  const client = mqtt.connect(`mqtt://${process.env.MQTT_HOST ?? '100.71.177.9'}:${process.env.MQTT_PORT ?? 1883}`, {
+  const client = mqtt.connect(`mqtt://${process.env.MQTT_HOST ?? 'localhost'}:${process.env.MQTT_PORT ?? 1883}`, {
     username: process.env.MQTT_USER ?? 'flash',
     password: process.env.MQTT_PASS,
   })

@@ -8,7 +8,7 @@ Art-Net strobe when a speeder appears **on the kiosk screen**.
 
 | | |
 |---|---|
-| Broker | `mqtt://100.71.177.9:1883` (Tailscale) |
+| Broker | `mqtt://<server-tailscale-ip>:1883` (Tailscale) |
 | Username | `flash` |
 | Password | (env `MQTT_PASS`) |
 | Topic | `krocky/speed` |

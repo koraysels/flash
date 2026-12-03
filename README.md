@@ -155,7 +155,7 @@ flowchart LR
     PUB[MQTT publisher]
   end
 
-  subgraph broker[MQTT broker 100.71.177.9]
+  subgraph broker[MQTT broker on the GPU box]
     T1[[krocky/speed]]
     T2[[krocky/ticket]]
     T3[[flash/settings<br/>retained]]
@@ -269,11 +269,15 @@ strobe confirms with `flash/settings/applied` (shown as "Toegepast door Pi 2").
 
 ### The Pis
 
-| Pi | Tailscale IP | Roles | Kiosk shows |
-|---|---|---|---|
-| FLASH-PI-01 | 100.74.132.2 | kiosk | slot camera set in the dashboard |
-| FLASH-PI-02 | 100.88.211.89 | kiosk, strobe, ticket-printer | idem |
-| FLASH-PI-03 | 100.110.131.31 | kiosk | idem |
+| Pi | Roles | Kiosk shows |
+|---|---|---|
+| FLASH-PI-01 | kiosk | slot camera set in the dashboard |
+| FLASH-PI-02 | kiosk, strobe, ticket-printer | idem |
+| FLASH-PI-03 | kiosk | idem |
+
+Addresses (Tailscale IPs, public host) are not in this repo. They live in
+local, untracked files: `fleet.local.toml` in `flash-artnet`, and
+`~/FLASH/kiosk.env` on each Pi.
 
 Manage them from `flash-artnet-python`: `uv run fleet.py status`,
 `uv run fleet.py deploy strobe`, `uv run fleet.py deploy ticket-printer`.
@@ -285,9 +289,9 @@ Pi 3 has a local fix in it.
 reachable, then loads `/display/FLASH-PI-0X` in an iframe.
 
 **Network: Tailscale first, Cloudflare as fallback.** `kiosk.sh` gives the
-loader two URLs, best first: `http://100.71.177.9:8080/display/…` over
-Tailscale, which runs direct over the LAN, and
-`https://flash.cursorpointer.be/display/…` through the Cloudflare tunnel. On
+loader two URLs, best first: `http://<server-tailscale-ip>:8080/display/…`
+over Tailscale, which runs direct over the LAN, and
+`https://<public-host>/display/…` through the Cloudflare tunnel. On
 the Pis a 2 s HLS segment took about 0.3 s over Tailscale and 3 to 8 s through
 Cloudflare, so the player never got a buffer and the stream stuttered.
 
@@ -297,7 +301,8 @@ does not go black in between. It moves back to Tailscale only after ten good
 checks in a row (about 30 s), which stops a flaky link from making it bounce.
 With both down the screen is black, and it shows whichever comes back first.
 
-Change the order per Pi with `KIOSK_BASES="http://a/display/ https://b/display/"`.
+Both come from `KIOSK_BASES` in `~/FLASH/kiosk.env` on the Pi, e.g.
+`KIOSK_BASES="http://<server-tailscale-ip>:8080/display/ https://<public-host>/display/"`.
 The code is in the `flash-artnet` repo: `deploy/kiosk.sh` and `deploy/loader.html`.
 annotated HLS stream of the camera assigned to the slot. The dashboard
 "Systeemstatus" shows per Pi whether the page is alive (heartbeat) and

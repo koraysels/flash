@@ -8,7 +8,7 @@
  */
 import mqtt, { type MqttClient } from 'mqtt'
 
-const HOST = process.env.MQTT_HOST ?? '100.71.177.9'
+const HOST = process.env.MQTT_HOST ?? 'localhost'
 const PORT = Number(process.env.MQTT_PORT ?? 1883)
 const USER = process.env.MQTT_USER ?? 'flash'
 const PASS = process.env.MQTT_PASS ?? ''
