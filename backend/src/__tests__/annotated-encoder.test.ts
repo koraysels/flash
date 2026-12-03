@@ -20,3 +20,24 @@ describe('AnnotatedEncoder', () => {
     expect(enc.isActive()).toBe(false)
   })
 })
+
+import { pickOutFps } from '../stream/annotated-encoder'
+
+describe('pickOutFps', () => {
+  it('drops to 15 fps for a ~14 fps source (Leonard), so no frame is shown twice in a row pattern', () => {
+    expect(pickOutFps(14.2, 20)).toBe(15)
+  })
+  it('stays at 20 for a 20+ fps source', () => {
+    expect(pickOutFps(23.5, 20)).toBe(20)
+  })
+  it('goes back up to 20 when the source speeds up', () => {
+    expect(pickOutFps(21, 15)).toBe(20)
+  })
+  it('has a dead band so a source near 17-18 fps does not flip-flop', () => {
+    expect(pickOutFps(17.5, 20)).toBe(20)
+    expect(pickOutFps(17.5, 15)).toBe(15)
+  })
+  it('ignores a stalled feed (0 fps) instead of switching', () => {
+    expect(pickOutFps(0, 20)).toBe(20)
+  })
+})
