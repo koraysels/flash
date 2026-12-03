@@ -23,3 +23,6 @@ backend/node_modules/
 frontend/node_modules/
 /.idea/copilotDiffState.xml
 workspace.xml
+
+# local secrets
+.env
