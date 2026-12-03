@@ -1,9 +1,10 @@
 import { useEffect, useRef } from 'react'
 import Hls from 'hls.js'
 
-/** Fullscreen, chrome-less player of a camera's baked annotated HLS stream.
- *  Shared by the direct /camera/:id route and the assignable /display/:slug kiosk route. */
-export function AnnotatedFullscreen({ cameraId }: { cameraId: string | null }) {
+/** Chrome-less player of a camera's baked annotated HLS stream (boxes, lines and
+ *  HUD are drawn in on the server). Used by the kiosk, /camera/:id and the admin.
+ *  fit="fill" stretches the picture to the panel so a kiosk shows no black bars. */
+export function AnnotatedFullscreen({ cameraId, fit = 'contain' }: { cameraId: string | null; fit?: 'contain' | 'fill' }) {
   const videoRef = useRef<HTMLVideoElement>(null)
 
   useEffect(() => {
@@ -54,7 +55,7 @@ export function AnnotatedFullscreen({ cameraId }: { cameraId: string | null }) {
       disableRemotePlayback
       {...{ 'x-webkit-airplay': 'deny' }}
       className="w-full h-full"
-      style={{ objectFit: 'contain' }}
+      style={{ objectFit: fit }}
     />
   )
 }
