@@ -1,10 +1,11 @@
-"""Fine-tune yolov8m on the auto-labelled Flash dataset and export it for the backend.
+"""Fine-tune a COCO YOLO model on the auto-labelled Flash dataset (student) and
+export it for the backend.
 
-Starts from COCO yolov8m (what runs live), trains on our cameras at their own
-resolution, then exports a dynamic-input ONNX (FLASH_MODEL=yolov8m_flash,
-classes 0=car 1=truck) next to the live models.
+Trains on our cameras at their own resolution, then exports a dynamic-input ONNX
+(opset 17, output (1, 4+nc, N) like YOLOv8, classes 0=car 1=truck) as
+<models>/<name>.onnx.
 
-    python train.py --data /data/dataset/data.yaml --models /models
+    python train.py --data /data/dataset/data.yaml --models /models --base yolo11l.pt --name flitser_11l_v2
 """
 import argparse
 import os
@@ -24,10 +25,13 @@ _build.PIN_MEMORY = os.environ.get("PIN_MEMORY", "0") == "1"
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", required=True)
-    ap.add_argument("--models", required=True, help="backend models volume")
+    ap.add_argument("--models", required=True, help="where the exported onnx goes")
+    ap.add_argument("--base", default="yolov8m.pt", help="COCO checkpoint to start from")
     ap.add_argument("--epochs", type=int, default=60)
+    ap.add_argument("--patience", type=int, default=20)
     ap.add_argument("--batch", type=int, default=16)
     ap.add_argument("--imgsz", type=int, default=736)   # 704x576 / 720x576 frames, 32 grid
+    ap.add_argument("--device", default="0")
     ap.add_argument("--pause", type=float, default=0.0,
                     help="seconds to idle after each batch; the GPU is shared with live detection")
     ap.add_argument("--name", default="yolov8m_flash", help="run name and exported model name")
@@ -35,20 +39,28 @@ def main():
     ap.add_argument("--project", default="/data/runs", help="parent dir of the run dir")
     args = ap.parse_args()
 
-    model = YOLO("yolov8m.pt")
+    model = YOLO(args.base)
     if args.pause:
         model.add_callback("on_train_batch_end", lambda _trainer: time.sleep(args.pause))
-    model.train(data=args.data, epochs=args.epochs, imgsz=args.imgsz, batch=args.batch, device=0,
-                workers=args.workers, patience=15, project=args.project, name=args.name, exist_ok=True,
-                hsv_v=0.5, fliplr=0.5, mosaic=1.0, close_mosaic=10)
-    best = Path(args.project) / args.name / "weights" / "best.pt"
-    metrics = YOLO(best).val(data=args.data, imgsz=args.imgsz, device=0)
+    run = Path(args.project) / args.name
+    done = run / "trained.ok"
+    if done.exists():
+        pass
+    elif (run / "weights" / "last.pt").exists():
+        # A container restart mid-run picks up where it stopped.
+        YOLO(run / "weights" / "last.pt").train(resume=True)
+    else:
+        model.train(data=args.data, epochs=args.epochs, imgsz=args.imgsz, batch=args.batch, device=args.device,
+                    workers=args.workers, patience=args.patience, project=args.project, name=args.name,
+                    exist_ok=True, cos_lr=True, hsv_v=0.5, fliplr=0.5, mosaic=1.0, close_mosaic=10)
+    done.touch()
+    best = run / "weights" / "best.pt"
+    metrics = YOLO(best).val(data=args.data, imgsz=args.imgsz, device=args.device, project=args.project,
+                             name=f"{args.name}_val", exist_ok=True)
     print("val mAP50", metrics.box.map50, "mAP50-95", metrics.box.map, flush=True)
-    onnx = YOLO(best).export(format="onnx", dynamic=True, simplify=True, opset=17, imgsz=640)
-    # New file name only; never overwrite a model the backend may be using.
+    onnx = YOLO(best).export(format="onnx", dynamic=True, simplify=True, opset=17, imgsz=args.imgsz)
     target = Path(args.models) / f"{args.name}.onnx"
-    if target.exists():
-        target = Path(args.models) / f"{args.name}_{best.stat().st_mtime:.0f}.onnx"
+    target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy(onnx, target)
     print("exported", target, flush=True)
 
