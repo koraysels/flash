@@ -7,6 +7,7 @@ classes 0=car 1=truck) next to the live models.
     python train.py --data /data/dataset/data.yaml --models /models
 """
 import argparse
+import os
 import shutil
 import time
 from pathlib import Path
@@ -15,8 +16,9 @@ import ultralytics.data.build as _build
 from ultralytics import YOLO
 
 # WSL caps pinned host memory, so cuMemHostAlloc fails with "out of memory"
-# in the dataloaders (train and val). Never pin.
-_build.PIN_MEMORY = False
+# in the dataloaders (train and val). Off unless PIN_MEMORY=1 (fine on a
+# normal Linux GPU host such as the KdG nodes).
+_build.PIN_MEMORY = os.environ.get("PIN_MEMORY", "0") == "1"
 
 
 def main():
@@ -29,15 +31,17 @@ def main():
     ap.add_argument("--pause", type=float, default=0.0,
                     help="seconds to idle after each batch; the GPU is shared with live detection")
     ap.add_argument("--name", default="yolov8m_flash", help="run name and exported model name")
+    ap.add_argument("--workers", type=int, default=2, help="dataloader workers")
+    ap.add_argument("--project", default="/data/runs", help="parent dir of the run dir")
     args = ap.parse_args()
 
     model = YOLO("yolov8m.pt")
     if args.pause:
         model.add_callback("on_train_batch_end", lambda _trainer: time.sleep(args.pause))
     model.train(data=args.data, epochs=args.epochs, imgsz=args.imgsz, batch=args.batch, device=0,
-                workers=2, patience=15, project="/data/runs", name=args.name, exist_ok=True,
+                workers=args.workers, patience=15, project=args.project, name=args.name, exist_ok=True,
                 hsv_v=0.5, fliplr=0.5, mosaic=1.0, close_mosaic=10)
-    best = Path(f"/data/runs/{args.name}/weights/best.pt")
+    best = Path(args.project) / args.name / "weights" / "best.pt"
     metrics = YOLO(best).val(data=args.data, imgsz=args.imgsz, device=0)
     print("val mAP50", metrics.box.map50, "mAP50-95", metrics.box.map, flush=True)
     onnx = YOLO(best).export(format="onnx", dynamic=True, simplify=True, opset=17, imgsz=640)
