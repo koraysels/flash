@@ -20,6 +20,7 @@ import { annotateFrame } from '../ai/annotator'
 import { letterboxSize, nativeInput } from '../ai/letterbox'
 import { onRoad as onRoadMask } from '../analysis/road-mask'
 import { Enhancer, enhanceEnabledFor, enhancerFile } from '../ai/enhancer'
+import { FlashHandoff } from '../ai/flash-handoff'
 
 // ---- types shared with main thread -----------------------------------------------
 
@@ -105,6 +106,8 @@ const STROBE_FRAMES = 8   // 4 on + 4 off — at 5fps ≈ 1.6s of frame-by-frame
 const publishedSpeedIds = new Set<number>()  // IDs already published to MQTT (once per track)
 const vehicleZoneSpeed = new Map<number, number>()  // max speed seen while in zone per vehicle (continuous mode only)
 let prevBoxIds = new Set<number>()
+// Same car under a new tracker id must not get a second speed event (double flash).
+const handoff = new FlashHandoff()
 
 // Homography rescaled to the actual frame dimensions: calibration points were
 // picked at (calibrationWidth, calibrationHeight), which may differ from the
@@ -209,6 +212,7 @@ parentPort!.on('message', async (msg: WorkerAnalyseMsg | WorkerResetMsg | Worker
     countedSpeeders.clear()
     speederStrobe.clear()
     publishedSpeedIds.clear()
+    handoff.clear()
     vehicleZoneSpeed.clear()
     trapCalc?.reset()
     return
@@ -277,7 +281,19 @@ parentPort!.on('message', async (msg: WorkerAnalyseMsg | WorkerResetMsg | Worker
         }
       }
     }
+    const lastIds = prevBoxIds
     prevBoxIds = currentIds
+
+    // A track that just appeared where a vehicle already had its speed event is
+    // that vehicle under a new id: inherit "already published / counted".
+    for (const v of tracked) {
+      if (v.isPredicted) continue
+      if (!lastIds.has(v.id) && handoff.continues(v, msg.frameTime)) {
+        publishedSpeedIds.add(v.id)
+        countedSpeeders.add(v.id)
+      }
+      if (publishedSpeedIds.has(v.id)) handoff.note(v.id, { x1: v.x1, y1: v.y1, x2: v.x2, y2: v.y2 }, msg.frameTime)
+    }
 
     // Predicted (coasted) tracks have no measurement this frame — letting them
     // cross lines or feed the speed calculators produces phantom counts
