@@ -1,4 +1,5 @@
 import { join } from 'path'
+import { existsSync, mkdirSync, writeFileSync } from 'fs'
 
 // Selectable detection models. Switch with the FLASH_MODEL env var; default is the
 // custom UA-DETRAC traffic_detector. Each profile lists ONLY the classes we want to
@@ -59,6 +60,17 @@ const REGISTRY: Record<string, ModelProfile> = {
     url: '',
     dynamic: true,
   },
+  // YOLO11l trained in round 3 (training/kdg) on teacher-v3 labels. On the
+  // 30 hand-counted holdout frames at conf 0.55 it found 289/295 vehicles at
+  // night where yolov8m_flash found 262. Same (1, 6, N) output layout.
+  flitser_11l_v3c: {
+    name: 'flitser_11l_v3c',
+    file: 'flitser_11l_v3c.onnx',
+    numClasses: 2,
+    classMap: { 0: 'car', 1: 'truck' },
+    url: 'https://github.com/koraysels/flash/releases/download/v0.3.0-models/flitser_11l_v3c.onnx',
+    dynamic: true,
+  },
   yolov8m: {
     name: 'yolov8m',
     file: 'yolov8m.onnx',
@@ -71,6 +83,45 @@ const REGISTRY: Record<string, ModelProfile> = {
 export function activeModel(): ModelProfile {
   const key = process.env.FLASH_MODEL || 'traffic_detector'
   return REGISTRY[key] ?? REGISTRY.traffic_detector
+}
+
+/** Model for one camera. FLASH_MODEL_CAMERAS="<cameraId>=<model>,..." overrides
+ *  FLASH_MODEL per camera, so a new model can run next to the old one (A/B). */
+export function modelFor(cameraId: string, env: NodeJS.ProcessEnv = process.env): ModelProfile {
+  for (const pair of (env.FLASH_MODEL_CAMERAS ?? '').split(',')) {
+    const [id, key] = pair.split('=').map((s) => s.trim())
+    if (id === cameraId && key && REGISTRY[key]) return REGISTRY[key]
+  }
+  return REGISTRY[env.FLASH_MODEL || 'traffic_detector'] ?? REGISTRY.traffic_detector
+}
+
+/** Every model the env asks for: FLASH_MODEL plus the per-camera overrides. */
+export function wantedModels(env: NodeJS.ProcessEnv = process.env): ModelProfile[] {
+  const keys = new Set([env.FLASH_MODEL || 'traffic_detector'])
+  for (const pair of (env.FLASH_MODEL_CAMERAS ?? '').split(',')) {
+    const key = pair.split('=')[1]?.trim()
+    if (key && REGISTRY[key]) keys.add(key)
+  }
+  return [...keys].map((k) => REGISTRY[k] ?? REGISTRY.traffic_detector)
+}
+
+/** Download any wanted model missing from models/ (the Dockerfile only fetches
+ *  FLASH_MODEL). A failed download is logged; that camera's worker then fails
+ *  to load and the others keep running. */
+export async function ensureModels(env: NodeJS.ProcessEnv = process.env): Promise<void> {
+  for (const p of wantedModels(env)) {
+    const path = modelPath(p)
+    if (existsSync(path) || !p.url) continue
+    try {
+      const res = await fetch(p.url)
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      mkdirSync(join(process.cwd(), 'models'), { recursive: true })
+      writeFileSync(path, Buffer.from(await res.arrayBuffer()))
+      console.log(`[model] downloaded ${p.file}`)
+    } catch (err) {
+      console.error(`[model] could not download ${p.file}:`, err)
+    }
+  }
 }
 
 export function modelPath(p: ModelProfile = activeModel()): string {

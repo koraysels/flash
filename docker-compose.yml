@@ -30,6 +30,8 @@ services:
       HLS_LATENCY_S: ${HLS_LATENCY_S:-8}
       # Detection model: traffic_detector (custom, default) | yolov8s | yolov8m
       FLASH_MODEL: ${FLASH_MODEL:-traffic_detector}
+      # Per-camera override for A/B tests: "<cameraId>=<model>,..."
+      FLASH_MODEL_CAMERAS: ${FLASH_MODEL_CAMERAS:-}
       # Picture quality (unset = today). See backend/src/stream/quality.ts.
       FLASH_INGEST_QV: ${FLASH_INGEST_QV:-4}
       FLASH_KIOSK_HEIGHT: ${FLASH_KIOSK_HEIGHT:-480}

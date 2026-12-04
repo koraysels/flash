@@ -11,6 +11,7 @@ import { startFlashSettings } from './flash/service'
 import { startTicketTiming } from './tickets/store'
 import { startDailyCountPersistence } from './daily-counts'
 import { config } from './config'
+import { ensureModels } from './ai/models'
 
 export async function buildApp(opts: FastifyServerOptions = {}) {
   // disableRequestLogging: drop the per-request "incoming request"/"request
@@ -35,6 +36,7 @@ if (require.main === module) {
 
     await app.listen({ port: config.port, host: '0.0.0.0' })
     console.log(`Server running on port ${config.port}`)
+    await ensureModels()
     workerManager.start().catch((err) => {
       console.error('Worker manager failed to start:', err)
     })
