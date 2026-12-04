@@ -10,7 +10,7 @@ import { createCanvas, loadImage, type Canvas, type Image } from '@napi-rs/canva
 import { BestShots, type Shot } from './best-shot'
 import { join } from 'path'
 import { Detector } from '../ai/detector'
-import { activeModel, modelPath } from '../ai/models'
+import { modelFor, modelPath } from '../ai/models'
 import { Tracker, type TrackerConfig, DEFAULT_TRACKER_CONFIG } from '../ai/tracker'
 import { DirectionCounter } from '../analysis/counter'
 import { SpeedCalculator } from '../analysis/speed'
@@ -69,9 +69,6 @@ export type WorkerResultMsg = {
 
 // ----------------------------------------------------------------------------------
 
-const MODEL = activeModel()
-const NATIVE = nativeInput(process.env, MODEL)
-
 const { cameraId, lineA, lineB, lineAPoints, lineBPoints, maxSpeedKmh, homographyMatrix, calibrationWidth, calibrationHeight, trapSpeedEnabled, trackingConfig: rawTrackingConfig, directionZones } = workerData as WorkerInitData
 
 const zonePolys = (directionZones ?? []).map((z) => z.polygon)
@@ -80,6 +77,10 @@ function onRoad(nx: number, ny: number): boolean {
   return onRoadMask(nx, ny, zonePolys)
 }
 const trackingConfig: TrackerConfig = { ...DEFAULT_TRACKER_CONFIG, ...rawTrackingConfig }
+
+const MODEL = modelFor(cameraId, process.env)
+const NATIVE = nativeInput(process.env, MODEL)
+process.stderr.write(`[ai-worker:${cameraId}] model ${MODEL.name}\n`)
 
 const detector = new Detector(modelPath(MODEL), MODEL.numClasses, MODEL.classMap)
 const tracker = new Tracker(trackingConfig)
