@@ -167,6 +167,19 @@ export default function Tickets({ bare = false }: { bare?: boolean }) {
     feed.current!.scrollTo({ top: feed.current!.scrollHeight, behavior: 'smooth' })
   }
 
+  // Date of the ticket in the middle of the view, for the label next to the grip.
+  const viewDate = () => {
+    const el = feed.current
+    if (!el || !tickets.length) return null
+    const mid = el.scrollTop + el.clientHeight / 2
+    const item = virtualizer.getVirtualItems().find((v) => v.start <= mid && v.end > mid)
+    const t = item ? tickets[item.index] : null
+    if (!t) return null
+    const d = new Date(t.event.ts * 1000)
+    return d.toLocaleDateString('nl-BE', { day: 'numeric', month: 'short' }) + ' · ' +
+      d.toLocaleTimeString('nl-BE', { hour: '2-digit', minute: '2-digit' })
+  }
+
   const loadOlder = async () => {
     if (!tickets.length) return
     setOlder('loading')
@@ -217,7 +230,7 @@ export default function Tickets({ bare = false }: { bare?: boolean }) {
           </div>
         </div>
         {/* Grip right next to the paper, on its right edge. */}
-        <TicketGrip target={feed} left={`min(calc(50% + ${Math.round(PAPER_DOTS * scale / 2) + 14}px), calc(100% - 48px))`} />
+        <TicketGrip target={feed} left={`min(calc(50% + ${Math.round(PAPER_DOTS * scale / 2) + 10}px), calc(100% - 32px))`} label={viewDate} />
         {unseen > 0 && (
           // Centring and bounce live on separate elements: both use transform.
           <div className="absolute left-1/2 -translate-x-1/2 bottom-12">
