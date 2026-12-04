@@ -14,9 +14,11 @@ export type DetectionResult = {
 // TrackerConfig.highConfidence, and only confirmed tracks are ever reported.
 const CONF_THRESHOLD = 0.15
 const IOU_THRESHOLD = 0.4     // slightly tighter than default: side-by-side vehicles in lanes
-// A box of the same class that lies almost wholly inside a more confident one is
-// a part of that vehicle (a headlight pair, the grille), not a second vehicle.
-// Plain IoU misses it because the small box barely moves the union.
+// A box that lies almost wholly inside a more confident one is a part of that
+// vehicle (a headlight pair, the grille), not a second vehicle, whatever class
+// it got: the new model boxes truck headlights as "car". Plain IoU misses it
+// because the small box barely moves the union. A real car in front of a truck
+// is lower in the frame and sticks out below the truck's box, so it stays.
 const CONTAIN_THRESHOLD = 0.85
 
 export class Detector {
@@ -136,7 +138,7 @@ export function nms(boxes: DetectionResult[], iouThreshold: number): DetectionRe
   const sorted = [...boxes].sort((a, b) => b.confidence - a.confidence)
   const kept: DetectionResult[] = []
   for (const box of sorted) {
-    if (kept.some((k) => iou(box, k) > iouThreshold || (k.class === box.class && containedIn(box, k) > CONTAIN_THRESHOLD))) continue
+    if (kept.some((k) => iou(box, k) > iouThreshold || containedIn(box, k) > CONTAIN_THRESHOLD)) continue
     kept.push(box)
   }
   return kept

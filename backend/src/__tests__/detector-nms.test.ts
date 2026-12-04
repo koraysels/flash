@@ -11,9 +11,15 @@ describe('nms', () => {
     expect(nms([lights, car], 0.4)).toEqual([car])
   })
 
-  it('keeps a car inside a truck box: different class', () => {
+  it('drops a "car" box on the headlights of a truck', () => {
+    const truck = box(100, 50, 160, 200, 0.9, 'truck')
+    const lights = box(105, 180, 155, 198, 0.6, 'car')
+    expect(nms([truck, lights], 0.4)).toEqual([truck])
+  })
+
+  it('keeps a car in front of a truck: it sticks out below the truck box', () => {
     const truck = box(100, 50, 200, 200, 0.9, 'truck')
-    const car = box(120, 150, 170, 195, 0.7, 'car')
+    const car = box(120, 170, 175, 235, 0.7, 'car')
     expect(nms([truck, car], 0.4)).toHaveLength(2)
   })
 
