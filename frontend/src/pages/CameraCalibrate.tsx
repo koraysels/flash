@@ -169,6 +169,8 @@ interface TrackingTuningProps {
   onChange: (cfg: TrackerConfig) => void
   onSave: () => void
   saving: boolean
+  /** Result of the last save, shown next to the button. */
+  status: { ok: boolean; text: string } | null
 }
 
 // Sliders grouped by what they control, so the 10 knobs read as a few coherent
@@ -189,50 +191,51 @@ const SLIDER_GROUPS: { label: string; keys: (keyof TrackerConfig)[]; note?: (mot
   { label: 'Snelheidsfilter', keys: ['speedPlausibilityKmh'] },
 ]
 
-function SliderRow({ def, value, onChange }: { def: SliderDef; value: number; onChange: (v: number) => void }) {
+function SliderRow({ def, value, onChange, showHelp }: { def: SliderDef; value: number; onChange: (v: number) => void; showHelp: boolean }) {
   const fmt = def.format ?? String
   const pct = ((value - def.min) / (def.max - def.min)) * 100
+  const tip = `${def.key} (${def.min}–${def.max})\n${def.description}\n↑ hoger: ${def.symptomLow}\n↓ lager: ${def.symptomHigh}`
   return (
-    <div>
-      <div className="flex justify-between items-baseline mb-1">
-        <label className="text-xs font-bold uppercase tracking-widest">{def.label}</label>
-        <span className="text-xs font-mono tabular-nums text-black">{fmt(value)}</span>
+    <div title={tip}>
+      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_3.5rem] items-center gap-2">
+        <label className="text-[11px] font-bold uppercase tracking-wider truncate">{def.label}</label>
+        <input
+          type="range"
+          min={def.min}
+          max={def.max}
+          step={def.step}
+          value={value}
+          onChange={(e) => onChange(parseFloat(e.target.value))}
+          className="w-full accent-black h-1.5 cursor-pointer"
+          style={{ background: `linear-gradient(to right,#000 ${pct}%,#d6d3d1 ${pct}%)` }}
+        />
+        <span className="text-xs font-mono tabular-nums text-right">{fmt(value)}</span>
       </div>
-      <input
-        type="range"
-        min={def.min}
-        max={def.max}
-        step={def.step}
-        value={value}
-        onChange={(e) => onChange(parseFloat(e.target.value))}
-        className="w-full accent-black h-1.5 cursor-pointer"
-        style={{ background: `linear-gradient(to right,#000 ${pct}%,#d6d3d1 ${pct}%)` }}
-      />
-      <div className="flex justify-between text-[10px] text-stone-400 mt-0.5 mb-1.5">
-        <span>{def.min}</span>
-        <span>{def.max}</span>
-      </div>
-      <p className="text-[11px] text-stone-500">{def.description}</p>
-      <div className="mt-1 flex flex-col gap-0.5 text-[10px] text-stone-400">
-        <span className="uppercase tracking-wider text-stone-300">Zie je dit? → doe dit:</span>
-        <span>{def.symptomLow} <b className="text-stone-700">→ zet hoger ↑</b></span>
-        <span>{def.symptomHigh} <b className="text-stone-700">→ zet lager ↓</b></span>
-      </div>
+      {showHelp && (
+        <div className="mt-0.5 text-[10px] text-stone-500 leading-snug">
+          <span className="font-mono text-stone-400">{def.key}</span> · {def.description}{' '}
+          <span className="text-stone-400">↑ {def.symptomLow} · ↓ {def.symptomHigh}</span>
+        </div>
+      )}
     </div>
   )
 }
 
-function TrackingTuning({ config, onChange, onSave, saving }: TrackingTuningProps) {
+function TrackingTuning({ config, onChange, onSave, saving, status }: TrackingTuningProps) {
   const set = (key: keyof TrackerConfig, value: number) => onChange({ ...config, [key]: value })
   const applyPreset = (preset: Partial<TrackerConfig>) => onChange({ ...DEFAULT_TRACKER_CONFIG, ...preset })
   const isDefault = JSON.stringify(config) === JSON.stringify(DEFAULT_TRACKER_CONFIG)
   const mg = config.motionGated
+  const [showHelp, setShowHelp] = useState(false)
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       <div className="flex items-start justify-between gap-4">
         <SectionTitle title="Tracking-instellingen" hint="Pas de tracker-parameters aan voor deze camera. Opslaan → camera herstart direct." />
-        <Button variant="ghost" onClick={() => onChange({ ...DEFAULT_TRACKER_CONFIG })} disabled={isDefault}>Reset</Button>
+        <div className="flex gap-2">
+          <Button variant="ghost" onClick={() => setShowHelp((v) => !v)}>{showHelp ? 'Uitleg verbergen' : 'Uitleg tonen'}</Button>
+          <Button variant="ghost" onClick={() => onChange({ ...DEFAULT_TRACKER_CONFIG })} disabled={isDefault}>Reset</Button>
+        </div>
       </div>
 
       {/* Presets */}
@@ -272,20 +275,27 @@ function TrackingTuning({ config, onChange, onSave, saving }: TrackingTuningProp
         const note = group.note?.(mg)
         return (
           <div key={group.label}>
-            <div className="flex flex-wrap items-baseline gap-2 border-b border-stone-300 pb-1 mb-3">
+            <div className="flex flex-wrap items-baseline gap-2 border-b border-stone-300 pb-1 mb-2">
               <span className="text-[11px] font-bold uppercase tracking-widest text-stone-600">{group.label}</span>
               {note && <span className="text-[10px] text-stone-400">{note}</span>}
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-5">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-2">
               {group.keys.map((k) => (
-                <SliderRow key={k} def={SLIDER_DEFS.find((d) => d.key === k)!} value={config[k] as number} onChange={(v) => set(k, v)} />
+                <SliderRow key={k} def={SLIDER_DEFS.find((d) => d.key === k)!} value={config[k] as number} onChange={(v) => set(k, v)} showHelp={showHelp} />
               ))}
             </div>
           </div>
         )
       })}
 
-      <Button onClick={onSave} disabled={saving}>{saving ? 'Opslaan…' : 'Tracking opslaan & camera herstarten'}</Button>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button onClick={onSave} disabled={saving}>{saving ? 'Opslaan…' : 'Tracking opslaan & camera herstarten'}</Button>
+        {status && (
+          <span role="status" className={`text-xs font-bold ${status.ok ? 'text-green-700' : 'text-danger'}`}>
+            {status.ok ? '✓ ' : '✕ '}{status.text}
+          </span>
+        )}
+      </div>
     </div>
   )
 }
@@ -397,6 +407,7 @@ export default function CameraCalibrate() {
   const [trapSpeedEnabled, setTrapSpeedEnabled] = useState(false)
   const [trackingConfig, setTrackingConfig] = useState<TrackerConfig>({ ...DEFAULT_TRACKER_CONFIG })
   const [savingTracking, setSavingTracking] = useState(false)
+  const [trackingStatus, setTrackingStatus] = useState<{ ok: boolean; text: string } | null>(null)
   const [directionZones, setDirectionZones] = useState<Zone[]>([])
   const [activeZone, setActiveZone] = useState(0)
   const [savingZones, setSavingZones] = useState(false)
@@ -579,10 +590,13 @@ export default function CameraCalibrate() {
   async function handleSaveTracking() {
     if (!id) return
     setSavingTracking(true)
+    setTrackingStatus(null)
     try {
       await saveTrackingConfig(id, trackingConfig)
+      const t = new Date().toLocaleTimeString('nl-BE', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+      setTrackingStatus({ ok: true, text: `Opgeslagen om ${t}. De camera herstart; boxen zijn binnen ~10 s terug.` })
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Tracking-config opslaan mislukt')
+      setTrackingStatus({ ok: false, text: err instanceof Error ? err.message : 'Opslaan mislukt' })
     } finally {
       setSavingTracking(false)
     }
@@ -901,6 +915,7 @@ export default function CameraCalibrate() {
           onChange={setTrackingConfig}
           onSave={handleSaveTracking}
           saving={savingTracking}
+          status={trackingStatus}
         />
       </TabPanel>
 
