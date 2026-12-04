@@ -6,6 +6,7 @@ import { renderTicket } from '../lib/thermal/ticket'
 import { canvasToRaster } from '../lib/thermal/escpos'
 import { emulate, PAPER_DOTS } from '../lib/thermal/emulator'
 import { PageHeader } from '../components/ui/primitives'
+import { TicketGrip } from '../components/TicketGrip'
 
 /** Pixels from the bottom that still count as "following the printer". */
 const STICK_PX = 40
@@ -195,8 +196,7 @@ export default function Tickets({ bare = false }: { bare?: boolean }) {
       <div className={bare ? 'relative flex flex-col h-full bg-[#000]' : 'relative flex flex-col border-2 border-black bg-stone-800'}
         style={bare ? undefined : { height: 'calc(100vh - 190px)' }}>
         <div ref={feed} onScroll={onScroll}
-          // Bare: a gutter on both sides, so the scrollbar does not push the roll off centre.
-          className={bare ? 'ticket-roll flex-1 overflow-y-auto overflow-x-hidden [scrollbar-gutter:stable_both-edges]' : 'ticket-roll flex-1 overflow-y-auto overflow-x-hidden'}>
+          className="ticket-roll flex-1 overflow-y-auto overflow-x-hidden">
           {older !== 'done' && tickets.length > 0 && (
             <button onClick={loadOlder} disabled={older === 'loading'}
               className="block mx-auto my-3 text-xs uppercase tracking-widest text-stone-300 hover:text-white">
@@ -216,6 +216,8 @@ export default function Tickets({ bare = false }: { bare?: boolean }) {
             ))}
           </div>
         </div>
+        {/* Grip right next to the paper, on its right edge. */}
+        <TicketGrip target={feed} left={`min(calc(50% + ${Math.round(PAPER_DOTS * scale / 2) + 14}px), calc(100% - 48px))`} />
         {unseen > 0 && (
           // Centring and bounce live on separate elements: both use transform.
           <div className="absolute left-1/2 -translate-x-1/2 bottom-12">
