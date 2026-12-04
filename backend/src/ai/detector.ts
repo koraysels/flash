@@ -14,6 +14,10 @@ export type DetectionResult = {
 // TrackerConfig.highConfidence, and only confirmed tracks are ever reported.
 const CONF_THRESHOLD = 0.15
 const IOU_THRESHOLD = 0.4     // slightly tighter than default: side-by-side vehicles in lanes
+// A box of the same class that lies almost wholly inside a more confident one is
+// a part of that vehicle (a headlight pair, the grille), not a second vehicle.
+// Plain IoU misses it because the small box barely moves the union.
+const CONTAIN_THRESHOLD = 0.85
 
 export class Detector {
   private session: ort.InferenceSession | null = null
@@ -128,13 +132,21 @@ export function decodeYolo(
   return nms(results, IOU_THRESHOLD)
 }
 
-function nms(boxes: DetectionResult[], iouThreshold: number): DetectionResult[] {
+export function nms(boxes: DetectionResult[], iouThreshold: number): DetectionResult[] {
   const sorted = [...boxes].sort((a, b) => b.confidence - a.confidence)
   const kept: DetectionResult[] = []
   for (const box of sorted) {
-    if (!kept.some((k) => iou(box, k) > iouThreshold)) kept.push(box)
+    if (kept.some((k) => iou(box, k) > iouThreshold || (k.class === box.class && containedIn(box, k) > CONTAIN_THRESHOLD))) continue
+    kept.push(box)
   }
   return kept
+}
+
+/** Fraction of `a`'s area that lies inside `b`. */
+function containedIn(a: DetectionResult, b: DetectionResult): number {
+  const inter = Math.max(0, Math.min(a.x2, b.x2) - Math.max(a.x1, b.x1)) * Math.max(0, Math.min(a.y2, b.y2) - Math.max(a.y1, b.y1))
+  const aArea = (a.x2 - a.x1) * (a.y2 - a.y1)
+  return aArea > 0 ? inter / aArea : 0
 }
 
 function iou(a: DetectionResult, b: DetectionResult): number {
