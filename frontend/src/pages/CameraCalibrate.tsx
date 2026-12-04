@@ -679,7 +679,7 @@ export default function CameraCalibrate() {
           {allCameras.length > 1 && (
             <div className="flex items-stretch border-2 border-black">
               <a
-                href={prevCam ? `/cameras/${prevCam.id}/calibrate` : undefined}
+                href={prevCam ? `/admin/cameras/${prevCam.id}/calibrate` : undefined}
                 title={prevCam ? `← ${prevCam.name}` : 'Eerste camera'}
                 className={`flex items-center px-2 text-xs transition-colors ${prevCam ? 'hover:bg-black hover:text-white' : 'opacity-30 pointer-events-none'}`}
               >←</a>
@@ -692,7 +692,7 @@ export default function CameraCalibrate() {
                 {allCameras.map((c, i) => <option key={c.id} value={c.id}>{i + 1} · {c.name}</option>)}
               </select>
               <a
-                href={nextCam ? `/cameras/${nextCam.id}/calibrate` : undefined}
+                href={nextCam ? `/admin/cameras/${nextCam.id}/calibrate` : undefined}
                 title={nextCam ? `${nextCam.name} →` : 'Laatste camera'}
                 className={`flex items-center px-2 text-xs transition-colors ${nextCam ? 'hover:bg-black hover:text-white' : 'opacity-30 pointer-events-none'}`}
               >→</a>

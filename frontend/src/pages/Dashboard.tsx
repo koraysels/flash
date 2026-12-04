@@ -145,7 +145,7 @@ function CameraCard({ cam, num }: { cam: Camera; num: number }) {
           {DISPLAY_SLOTS.map((s) => <option key={s} value={s}>{s}</option>)}
         </select>
         <a
-          href={`/cameras/${cam.id}/calibrate`}
+          href={`/admin/cameras/${cam.id}/calibrate`}
           title={calibrated ? 'Kalibratie & tracking aanpassen' : 'Nog niet gekalibreerd — klik om te kalibreren'}
           className={`text-xs uppercase tracking-wide border-2 px-2.5 py-1.5 transition-colors ${
             calibrated
