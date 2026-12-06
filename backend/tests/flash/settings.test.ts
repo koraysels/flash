@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { parseSettings } from '../../src/flash/settings'
 
 const current = {
-  flashSpeed: 230, flashLevel: 255, flashDuration: 0.5, cooldown: 1, dedupWindow: 10, hlsLatency: 8,
+  flashSpeed: 230, flashLevel: 255, flashDuration: 0.5, cooldown: 1, dedupWindow: 10, hlsLatency: 8, flashMargin: 0,
   flashEnabled: true,
   ticketsEnabled: false,
 }

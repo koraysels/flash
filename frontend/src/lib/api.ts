@@ -299,6 +299,7 @@ export type FlashSettings = {
   cooldown: number
   dedupWindow: number
   hlsLatency: number
+  flashMargin: number
   flashEnabled: boolean
   ticketsEnabled: boolean
 }

@@ -78,10 +78,11 @@ model FlashSettings {
   hlsLatency    Float
   // Off = the strobe ignores speed events (lamp stays dark); tickets are separate.
   flashEnabled   Boolean @default(true)
-  // Paper tickets: while ticketsEnabled, every event over the limit carries a crop.
-  // ticketMinOver is unused (every flash prints); the column stays to avoid a migration.
+  // Paper tickets: while ticketsEnabled, every flash carries a crop.
   ticketsEnabled Boolean @default(false)
-  ticketMinOver  Int     @default(0)
+  // Tolerance: flash (and ticket, count) only above limit + flashMargin km/h.
+  // Reuses the old, unused ticketMinOver column, so no migration is needed.
+  flashMargin    Int     @default(0) @map("ticketMinOver")
   updatedAt     DateTime @updatedAt
 }
 
