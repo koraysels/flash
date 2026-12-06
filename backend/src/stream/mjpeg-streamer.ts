@@ -14,8 +14,8 @@ import { DEFAULT_TRACKER_CONFIG } from '../ai/tracker'
 import { resolveFfmpegPath } from './ffmpeg-path'
 import { AnnotatedEncoder } from './annotated-encoder'
 import { publishSpeed, publishTicket, HLS_LATENCY_S, type SpeedEvent } from '../mqtt/publisher'
-import { ticketsEnabled } from '../flash/service'
-import { ticketWanted } from '../flash/settings'
+import { flashMargin, ticketsEnabled } from '../flash/service'
+import { overMargin, ticketWanted } from '../flash/settings'
 import { cameraFilter, streamQuality } from './quality'
 
 const QUALITY = streamQuality(process.env)
@@ -169,7 +169,11 @@ export class MJPEGStreamer extends EventEmitter {
           // Side-channel: publish confident speed events to MQTT (non-blocking).
           // Gated to Pi-assigned cameras only — no strobe for unassigned/tuning cams.
           if (this.displaySlot && msg.speedEvents) {
-            const isSpeeding = (kmh: number) => this.maxSpeedKmh !== null && kmh > this.maxSpeedKmh
+            const margin = flashMargin()
+            const isSpeeding = (kmh: number) => overMargin(kmh, this.maxSpeedKmh, margin)
+            // Over the limit but within the tolerance: the strobe compares against
+            // the limit itself, so these must not reach it at all.
+            const tolerated = (kmh: number) => this.maxSpeedKmh !== null && kmh > this.maxSpeedKmh && !isSpeeding(kmh)
             // Speeders in one frame are already all in the count: number them in order.
             let later = msg.speedEvents.filter((e) => isSpeeding(e.speedKmh)).length
             for (const e of msg.speedEvents) {
@@ -189,12 +193,12 @@ export class MJPEGStreamer extends EventEmitter {
                 frameHeight: msg.frameHeight,
                 dailySpeeders: total === undefined ? undefined : total - later,
               }
-              publishSpeed(base)
+              if (!tolerated(e.speedKmh)) publishSpeed(base)
               // The ticket follows when the worker has the best photo of this
               // vehicle. The strobe never waits for that. Every speeder gets a
               // ticket on the Tickets page; paper only while tickets are on.
               if (isSpeeding(e.speedKmh)) {
-                this.pendingTickets.set(e.trackId, { event: base, paper: ticketWanted(ticketsEnabled(), e.speedKmh, this.maxSpeedKmh) })
+                this.pendingTickets.set(e.trackId, { event: base, paper: ticketWanted(ticketsEnabled(), e.speedKmh, this.maxSpeedKmh, margin) })
               }
               // Persist speeders (only) for the history speed stats. Fire-and-forget
               // with a swallowed error so a DB hiccup never stalls the live pipeline.
@@ -300,7 +304,7 @@ export class MJPEGStreamer extends EventEmitter {
       if (f && this.workerReady && !this.workerBusy && f.seq !== this.lastAiSeq) {
         this.lastAiSeq = f.seq
         this.workerBusy = true
-        this.aiWorker!.postMessage({ type: 'analyse', jpeg: f.jpeg, frameTime: f.frameTime, seq: f.seq })
+        this.aiWorker!.postMessage({ type: 'analyse', jpeg: f.jpeg, frameTime: f.frameTime, seq: f.seq, flashMargin: flashMargin() })
       }
       nextTarget += AI_INTERVAL_MS
       this.aiDispatchTimer = setTimeout(tick, Math.max(0, nextTarget - Date.now()))

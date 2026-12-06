@@ -21,6 +21,7 @@ import { letterboxSize, nativeInput } from '../ai/letterbox'
 import { onRoad as onRoadMask } from '../analysis/road-mask'
 import { Enhancer, enhanceEnabledFor, enhancerFile } from '../ai/enhancer'
 import { FlashHandoff } from '../ai/flash-handoff'
+import { overMargin } from '../flash/settings'
 
 // ---- types shared with main thread -----------------------------------------------
 
@@ -44,6 +45,8 @@ export type WorkerAnalyseMsg = {
   jpeg: Buffer
   frameTime: number
   seq: number
+  /** km/h over the limit before a vehicle counts as a speeder (flash tolerance). */
+  flashMargin?: number
 }
 
 export type WorkerResetMsg = {
@@ -108,6 +111,8 @@ const vehicleZoneSpeed = new Map<number, number>()  // max speed seen while in z
 let prevBoxIds = new Set<number>()
 // Same car under a new tracker id must not get a second speed event (double flash).
 const handoff = new FlashHandoff()
+// Flash tolerance in km/h, sent along with every frame (it can change at runtime).
+let margin = 0
 
 // Homography rescaled to the actual frame dimensions: calibration points were
 // picked at (calibrationWidth, calibrationHeight), which may differ from the
@@ -219,6 +224,7 @@ parentPort!.on('message', async (msg: WorkerAnalyseMsg | WorkerResetMsg | Worker
   }
 
   if (msg.type !== 'analyse') return
+  margin = msg.flashMargin ?? 0
 
   const t0 = performance.now()
 
@@ -271,7 +277,7 @@ parentPort!.on('message', async (msg: WorkerAnalyseMsg | WorkerResetMsg | Worker
         } else {
           // Continuous mode: if vehicle vanished while in zone, evaluate its peak speed now
           const maxZoneSpd = vehicleZoneSpeed.get(id)
-          if (maxZoneSpd !== undefined && maxSpeedKmh !== null && maxZoneSpd > maxSpeedKmh && !countedSpeeders.has(id)) {
+          if (maxZoneSpd !== undefined && overMargin(maxZoneSpd, maxSpeedKmh, margin) && !countedSpeeders.has(id)) {
             countedSpeeders.add(id)
             speederStrobe.set(id, STROBE_FRAMES)
             speeders++
@@ -322,7 +328,7 @@ parentPort!.on('message', async (msg: WorkerAnalyseMsg | WorkerResetMsg | Worker
         // Only true speeders enter countedSpeeders — it dedups the count and arms
         // the white strobe. Adding sub-limit cars here strobed them without
         // counting them. Matches the continuous-mode gating above.
-        if (speedKmh !== null && maxSpeedKmh !== null && speedKmh > maxSpeedKmh && !countedSpeeders.has(v.id)) {
+        if (speedKmh !== null && overMargin(speedKmh, maxSpeedKmh, margin) && !countedSpeeders.has(v.id)) {
           countedSpeeders.add(v.id)
           speederStrobe.set(v.id, STROBE_FRAMES)
           speeders++
@@ -337,7 +343,7 @@ parentPort!.on('message', async (msg: WorkerAnalyseMsg | WorkerResetMsg | Worker
             vehicleZoneSpeed.set(v.id, Math.max(vehicleZoneSpeed.get(v.id) ?? 0, speedKmh))
           } else if (!inZone && vehicleZoneSpeed.has(v.id)) {
             const maxZoneSpd = vehicleZoneSpeed.get(v.id)!
-            if (maxSpeedKmh !== null && maxZoneSpd > maxSpeedKmh && !countedSpeeders.has(v.id)) {
+            if (overMargin(maxZoneSpd, maxSpeedKmh, margin) && !countedSpeeders.has(v.id)) {
               countedSpeeders.add(v.id)
               speederStrobe.set(v.id, STROBE_FRAMES)
               speeders++

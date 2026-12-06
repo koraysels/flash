@@ -8,6 +8,7 @@ type NumberKey = Exclude<keyof FlashSettings, 'flashEnabled' | 'ticketsEnabled'>
 
 const MAIN_FIELDS: Array<{ key: NumberKey; label: string; unit: string }> = [
   { key: 'flashLevel', label: 'Helderheid', unit: '' },
+  { key: 'flashMargin', label: 'Flitsen vanaf limiet +', unit: 'km/h' },
 ]
 
 const ADVANCED_FIELDS: Array<{ key: NumberKey; label: string; unit: string }> = [
